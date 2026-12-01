@@ -112,8 +112,7 @@
   }
   main { max-width: 1720px; margin: 0 auto; padding: 0 16px 32px; }
 
-  /* The same bar on every page: brand, the pages, then whatever that page needs. */
-  /* One app bar across every page: full width, its own paper, dense toolbar. */
+    /* One app bar across every page: full width, its own paper, dense toolbar. */
   .appbar {
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
     padding: 14px 16px 6px; margin: 0 0 16px;
@@ -132,8 +131,7 @@
   .brandlink:hover .brand::before { animation-duration: 2s; }
   @keyframes brand-spin { to { transform: rotate(1turn); } }
   @media (prefers-reduced-motion: reduce) { .brand::before { animation: none; } }
-  .navlinks { display: flex; gap: 2px; }
-  /* TAO's USD price beside the page links: a quiet chip, its 24h change in green or red. */
+  /* TAO's USD price beside the brand: a quiet chip, its 24h change in green or red. */
   .tao-price {
     display: inline-flex; align-items: baseline; gap: 6px; padding: 3px 10px; border-radius: 16px;
     background: var(--hairline); color: var(--ink); font-size: 0.8125rem; text-decoration: none; white-space: nowrap;
@@ -144,18 +142,6 @@
   .tao-price b { font-weight: 600; }
   .tao-price .up { color: var(--good); }
   .tao-price .down { color: var(--bad); }
-  /* Material's text button; the page you are on is marked the way tabs are. */
-  .navbtn {
-    display: inline-flex; align-items: center; white-space: nowrap;
-    padding: 6px 10px; border: 0; border-radius: 4px 4px 0 0; background: none;
-    color: var(--ink-2); text-decoration: none;
-    font-size: 0.875rem; font-weight: 500; line-height: 1.75;
-    letter-spacing: 0.02857em; text-transform: uppercase;
-    transition: background 0.2s, color 0.2s;
-  }
-  .navbtn:hover { background: var(--hairline); color: var(--ink); }
-  .navbtn.current { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
-  .navbtn.current:hover { background: var(--accent-soft); color: var(--accent); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
   .actions label, .hint { color: var(--ink-2); }
   /* Ring counting down to the next update; click it to update now. */
@@ -341,6 +327,9 @@
     flex: 1; min-width: 0; margin: 0; font-size: 1.25rem; font-weight: 500;
     line-height: 1.25; overflow-wrap: anywhere;
   }
+  /* The subnet's name opens its page on TaoMarketCap; underlined on hover, as MUI's Link. */
+  .title-link { color: inherit; text-decoration: none; }
+  .title-link:hover { text-decoration: underline; text-underline-offset: 3px; }
   .handle {
     border: 0; background: none; padding: 2px 4px; margin-left: -4px; color: var(--ink-2);
     font-size: 18px; line-height: 1; cursor: grab; touch-action: none;
@@ -465,6 +454,9 @@
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .age { color: var(--ink-2); cursor: help; }
   /* UID colour says whether a miner can be deregistered: green yes, brown while immune. */
+  /* No: the row's place in the current order, quieter than the figures beside it. */
+  .rowno { width: 1%; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  td.rowno { font-size: 12px; }
   .uid { font-weight: 600; color: var(--good); cursor: help; }
   .uid.immune { color: var(--immune); }
   .hotkey {
@@ -506,7 +498,7 @@
     .ck-edit { opacity: 0; transition: opacity 0.15s; }
     tbody tr:hover .ck-edit, .ck-edit:focus-visible { opacity: 1; }
   }
-  /* Owner chip, right-aligned in the header: total balance / locked. Details on hover, Taostats on click. */
+  /* Owner chip, right-aligned in the header: total balance / locked. Details on hover, TaoMarketCap on click. */
   /* Material's small chip. */
   .owner-chip {
     flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 10px;
@@ -579,12 +571,8 @@
 </svg>
 <header class="appbar">
   <h1 class="brand-title">
-    <a class="brandlink" href="/"><span class="brand"><img src="/logo.jpg" alt=""></span><span>Subnet Viewer</span></a>
+    <a class="brandlink" href="/"><span class="brand" id="brand-icon"><img src="/logo.jpg" alt=""></span><span>Subnet Viewer</span></a>
   </h1>
-  <nav class="navlinks">
-    <a class="navbtn current" href="/" aria-current="page">Dashboard</a>
-    <a class="navbtn" id="seed-lab-link" href="/seed-lab">Seed Lab</a>
-  </nav>
   <a class="tao-price" id="tao-price" href="https://www.coingecko.com/en/coins/bittensor" target="_blank" rel="noopener noreferrer" hidden>
     <span class="tao-name">TAO</span><b id="tao-usd"></b><span id="tao-change"></span>
   </a>
@@ -596,15 +584,14 @@
     </div>
     <div class="mui-select">
       <select id="sort" title="Order of the subnet list">
-        <option value="netuid">By netuid</option>
-        <option value="price">By price rank</option>
-        <option value="emission">By emission rank</option>
+        <option value="netuid">Netuid</option>
+        <option value="price">Price</option>
+        <option value="emission">Emission</option>
       </select>
       <label for="sort">Sort by</label>
       <svg class="mui-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
     </div>
     <div class="theme" role="group" aria-label="Theme">
-      <button type="button" data-theme-choice="system" title="Follow your device setting">Auto</button>
       <button type="button" data-theme-choice="light">Light</button>
       <button type="button" data-theme-choice="dark">Dark</button>
     </div>
@@ -677,7 +664,7 @@
         <img data-field="logo-img" alt="" referrerpolicy="no-referrer" hidden>
         <span data-field="logo-fallback"></span>
       </span>
-      <h2><span data-field="title"></span><span class="badge" role="img" data-field="subnet-immune" hidden><svg class="shield" aria-hidden="true"><use href="#shield"/></svg></span></h2>
+      <h2><a class="title-link" data-field="title" target="_blank" rel="noopener noreferrer"></a><span class="badge" role="img" data-field="subnet-immune" hidden><svg class="shield" aria-hidden="true"><use href="#shield"/></svg></span></h2>
       <a class="owner-chip" data-field="owner" target="_blank" rel="noopener noreferrer" hidden>
         <span data-field="owner-balance"></span><span class="chip-sep">/</span><span data-field="owner-locked"></span><span class="chip-sep">τ</span>
       </a>
@@ -738,6 +725,7 @@
         <table>
           <thead>
             <tr>
+              <th scope="col" class="num rowno" title="Row number in the table's current order">No</th>
               <th scope="col" class="num" title="Green: can be deregistered. Brown: immune"><button type="button" class="sort" data-sort="uid">UID</button></th>
               <th scope="col"><button type="button" class="sort" data-sort="hotkey">Hotkey</button></th>
               <th scope="col"><button type="button" class="sort" data-sort="coldkey">Coldkey</button></th>
@@ -750,7 +738,7 @@
           <tbody data-field="miners"></tbody>
           <tfoot>
             <tr>
-              <td colspan="5" data-field="total-label"></td>
+              <td colspan="6" data-field="total-label"></td>
               <td class="num" data-field="total-share"></td>
               <td class="num" data-field="total-tao"></td>
             </tr>
@@ -770,7 +758,7 @@
   const LABELS_KEY = "subnet-viewer:coldkey-labels";
 
   const MINER_ROWS = 5;  // rows a card shows before scrolling; short tables pad to this
-  const MINER_COLS = 7;  // UID, Hotkey, Coldkey, Balance, Registered, Incentive, Daily TAO
+  const MINER_COLS = 8;  // No, UID, Hotkey, Coldkey, Balance, Registered, Incentive, Daily TAO
   const grid = $("grid");
   const cards = new Map(); // netuid -> card
   let subnetInfo = new Map(); // netuid -> {name, symbol, price_tao, price_rank}
@@ -932,21 +920,21 @@
   }
 
   // A coldkey shows its saved label (or the short address) and links to the account on
-  // Taostats, with a pencil that opens the label editor. paintColdkey keeps every cell
+  // TaoMarketCap, with a pencil that opens the label editor. paintColdkey keeps every cell
   // for the same address in step after a label changes.
   function paintColdkey(link) {
     const address = link.dataset.coldkey;
     const label = labels.get(address);
     link.textContent = label || shortKey(address);
     link.classList.toggle("labeled", !!label);
-    link.title = (label ? `${label}\n${address}` : address) + "\nOpen this account on Taostats";
+    link.title = (label ? `${label}\n${address}` : address) + "\nOpen this account on TaoMarketCap";
   }
   function coldkeyCell(address, hotkeys = 1) {
     const wrap = document.createElement("span");
     wrap.className = "ck-cell";
     const key = document.createElement("a");
     key.className = "hotkey ck";
-    key.href = `https://taostats.io/account/${encodeURIComponent(address)}`;
+    key.href = `https://taomarketcap.com/coldkey/${encodeURIComponent(address)}`;
     key.target = "_blank";
     key.rel = "noopener noreferrer";
     key.dataset.coldkey = address;
@@ -992,7 +980,7 @@
     input.select();
   }
 
-  function minerRow(miner, fullRecordedTao, fullConsensus, hotkeys) {
+  function minerRow(miner, no, fullConsensus, hotkeys, burn) {
     const tr = document.createElement("tr");
     const cell = (content, cls) => {
       const td = document.createElement("td");
@@ -1001,9 +989,10 @@
       tr.append(td);
     };
 
+    cell(String(no), "num rowno"); // its place in the current order
     const immune = miner.immune_blocks_left > 0;
     cell(String(miner.uid), `num uid${immune ? " immune" : ""}`);
-    const uid = tr.firstElementChild;
+    const uid = tr.lastElementChild;
     // Colour alone would leave this out of reach for some readers, so say it in words too.
     uid.title = immune
       ? `Immune miner: can't be deregistered for ${immunityLeft(miner.immune_blocks_left)}`
@@ -1019,10 +1008,16 @@
     cell(registeredAgo(miner.age_blocks), "num age");
     tr.lastElementChild.title =
       `Registered ${miner.age_blocks.toLocaleString("en-US")} blocks ago, about ${registeredAgo(miner.age_blocks)}`;
-    cell(share(miner.consensus, fullConsensus), "num");
+    // Its share of the miners' pool as paid: its weight, less any burn the subnet takes on top.
+    cell(share(miner.share, 1), "num");
     tr.lastElementChild.title =
-      `Incentive ${miner.consensus.toLocaleString("en-US")} of ${fullConsensus.toLocaleString("en-US")} across every miner.\n` +
-      `By emission instead — what the chain recorded paying — ${share(miner.recorded_daily_tao, fullRecordedTao)}.`;
+      `Incentive ${miner.consensus.toLocaleString("en-US")} of ${fullConsensus.toLocaleString("en-US")} across every miner` +
+      (burn.paid_factor < 1
+        ? ` (${share(miner.consensus, fullConsensus)}), but the subnet burns ${share(burn.pct, 100)} of miner emission, ` +
+          `so ${share(burn.paid_factor, 1)} of that is paid.\n`
+        : ".\n") +
+      // Of the whole pool, burned part included, like the column.
+      `By emission instead — what the chain recorded paying — ${share(miner.recorded_daily_tao, burn.full_daily_tao)}.`;
     cell(`τ${miner.daily_tao.toFixed(2)}`, "num");
     tr.lastElementChild.title =
       `τ${num(miner.daily_tao)} a day at these weights.\n` +
@@ -1035,7 +1030,10 @@
     const card = { netuid, el, seq: 0, field: (name) => el.querySelector(`[data-field="${name}"]`) };
     el.dataset.netuid = netuid;
     el.classList.add("pending"); // no data yet: skeleton until the first response
-    card.field("title").textContent = subnetLabel(netuid);
+    const title = card.field("title");
+    title.textContent = subnetLabel(netuid);
+    title.href = `https://taomarketcap.com/subnets/${netuid}`;
+    title.title = `Open SN${netuid} on TaoMarketCap`;
     card.field("star").addEventListener("click", () => toggleWatch(netuid));
     card.sort = { key: "daily", dir: "desc" }; // the order the chain's ranking lists them in
     for (const btn of el.querySelectorAll("th .sort")) {
@@ -1133,8 +1131,8 @@
       return b.daily_tao - a.daily_tao || a.uid - b.uid;
     });
     const fullConsensus = d.miner_burn.full_consensus;
-    const rows = miners.map((m) =>
-      minerRow(m, d.miner_burn.full_recorded_daily_tao, fullConsensus, hotkeysOf.get(m.coldkey)));
+    const rows = miners.map((m, i) =>
+      minerRow(m, i + 1, fullConsensus, hotkeysOf.get(m.coldkey), d.miner_burn));
     // Every card is MINER_ROWS tall. A subnet with fewer active miners pads out with
     // empty rows — each a full set of cells, so the columns and row-lines carry on —
     // instead of leaving a blank gap above the totals; more miners scroll (max-height).
@@ -1185,7 +1183,8 @@
     subnetImmune.title = `Immune subnet: can't be deregistered for ${immunityLeft(d.immune_blocks_left)}`;
     subnetImmune.setAttribute("aria-label", subnetImmune.title);
 
-    // Logo, falling back to the token symbol when there is none or it fails to load.
+    // Logo: the owner's on-chain link, then TaoMarketCap's saved copy (owners' links
+    // rot: SN116's is a 404), then the token symbol when neither loads.
     const logo = f("logo");
     const img = f("logo-img");
     const showLogo = (loaded) => {
@@ -1194,14 +1193,22 @@
       logo.classList.toggle("has-img", loaded);
     };
     f("logo-fallback").textContent = d.symbol || "";
-    if (!d.logo_url) {
-      img.removeAttribute("src");
-      showLogo(false);
-    } else if (img.getAttribute("src") !== d.logo_url) {
-      showLogo(false);
+    const sources = [...new Set([d.logo_url, d.logo_fallback_url].filter(Boolean))];
+    if (img.dataset.sources !== sources.join(" ")) { // redone only when the links change
+      img.dataset.sources = sources.join(" ");
+      let next = 0;
+      const tryNext = () => {
+        if (next < sources.length) {
+          img.src = sources[next++];
+        } else {
+          img.removeAttribute("src");
+          showLogo(false);
+        }
+      };
       img.onload = () => showLogo(true);
-      img.onerror = () => showLogo(false);
-      img.src = d.logo_url;
+      img.onerror = tryNext;
+      showLogo(false);
+      tryNext();
     }
 
     for (const [field, label] of [["website", "Website"], ["github", "GitHub"]]) {
@@ -1243,17 +1250,18 @@
     f("burn").textContent = pct == null ? "—" : `${pct.toFixed(1)}%`;
     f("burn-full").textContent = pct == null ? "" : `(${tao(d.miner_burn.full_daily_tao)})`;
     f("burn-stat").title = emitting
-      ? `Share of last epoch's miner emission ${d.miner_burn.mode === "recycle" ? "recycled" : "burned"} via owner hotkeys.\n` +
+      ? `Share of miner emission ${d.miner_burn.mode === "recycle" ? "recycled" : "burned"}` +
+        (d.miner_burn.paid_factor < 1 ? " by the subnet, on top of its weights.\n" : " via owner hotkeys.\n") +
         `In brackets: all miner emission per day if nothing were burned ` +
         `(${colNum(d.miner_burn.full_daily_alpha)} ${sym(d.symbol)} = ${tao(d.miner_burn.full_daily_tao)}).`
       : "This subnet isn't receiving any emission right now";
 
-    // Owner chip: total balance / locked stake, both in TAO; details on hover, Taostats on click.
+    // Owner chip: total balance / locked stake, both in TAO; details on hover, TaoMarketCap on click.
     const owner = d.owner;
     f("owner").hidden = !owner;
     if (owner) {
       const chip = f("owner");
-      chip.href = `https://taostats.io/account/${encodeURIComponent(owner.coldkey)}`;
+      chip.href = `https://taomarketcap.com/coldkey/${encodeURIComponent(owner.coldkey)}`;
       f("owner-balance").textContent = kNum(owner.balance_tao);
       f("owner-locked").textContent =
         owner.locked_alpha == null ? "—" : owner.locked_alpha === 0 ? "0" : kNum(owner.locked_tao);
@@ -1263,14 +1271,12 @@
         : owner.locked_alpha === 0 ? "Lock: nothing locked on this subnet"
         : `Lock ${num(owner.locked_alpha)} ${sym(d.symbol)} = ${kTao(owner.locked_tao)}` +
           (owner.stake_alpha ? ` (${Math.round((owner.locked_alpha / owner.stake_alpha) * 100)}% of the owner's stake here)` : "");
-      chip.title = `Subnet owner: total balance / locked stake\n${balanceLine}\n${lockLine}\nClick to open the owner on Taostats`;
+      chip.title = `Subnet owner: total balance / locked stake\n${balanceLine}\n${lockLine}\nClick to open the owner on TaoMarketCap`;
       chip.setAttribute("aria-label",
-        `Owner balance ${f("owner-balance").textContent} τ, locked ${f("owner-locked").textContent} τ. Opens Taostats`);
+        `Owner balance ${f("owner-balance").textContent} τ, locked ${f("owner-locked").textContent} τ. Opens TaoMarketCap`);
     }
 
-    // Shares are of all miner emission, burned part included, so shares + Burn % ≈ 100%.
-    const fullDailyAlpha = d.miner_burn.full_daily_alpha;
-    const fullConsensus = d.miner_burn.full_consensus; // every miner, as the share's whole
+    // Shares are of all miner emission, burned part included, so shares + Burn % = 100%.
     card.data = d;
     renderMinerRows(card);
     card.epoch = d.epoch ? { ...d.epoch, at: Date.now() } : null;
@@ -1279,7 +1285,7 @@
     // The list now holds every active miner, so the totals are simply the whole:
     // the miners' share of all emission (the whole counts burned emission too), and
     // their combined daily TAO.
-    f("total-share").replaceChildren(share(totals.consensus, fullConsensus));
+    f("total-share").replaceChildren(share(totals.share, 1));
     f("total-tao").textContent = `τ${totals.daily_tao.toFixed(2)}`;
 
     // "30 miners": the count of active miners, all of them listed above.
@@ -1867,26 +1873,31 @@
     updatePicker();
   });
 
-  // Theme: Auto follows the device; Light/Dark are saved in this browser.
+  // Theme: Light or Dark, saved in this browser. Until one is picked the page follows
+  // the device, and the button matching what the device shows is the selected one.
   const THEME_KEY = "subnet-viewer:theme";
-  function applyTheme(choice) {
-    if (choice === "light" || choice === "dark") document.documentElement.dataset.theme = choice;
-    else delete document.documentElement.dataset.theme;
-    document.querySelectorAll("[data-theme-choice]").forEach((button) =>
-      button.setAttribute("aria-pressed", String(button.dataset.themeChoice === choice)));
-  }
-  let themeChoice = "system";
+  const deviceDark = matchMedia("(prefers-color-scheme: dark)");
+  let themeChoice = null;  // null: not picked yet (an old "system" counts as not picked)
   try {
-    themeChoice = localStorage.getItem(THEME_KEY) || "system";
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "light" || saved === "dark") themeChoice = saved;
   } catch { /* storage blocked */ }
-  applyTheme(themeChoice);
+  function applyTheme() {
+    if (themeChoice) document.documentElement.dataset.theme = themeChoice;
+    else delete document.documentElement.dataset.theme;
+    const shown = themeChoice || (deviceDark.matches ? "dark" : "light");
+    document.querySelectorAll("[data-theme-choice]").forEach((button) =>
+      button.setAttribute("aria-pressed", String(button.dataset.themeChoice === shown)));
+  }
+  applyTheme();
+  deviceDark.addEventListener("change", applyTheme);
   document.querySelectorAll("[data-theme-choice]").forEach((button) =>
     button.addEventListener("click", () => {
       themeChoice = button.dataset.themeChoice;
       try {
         localStorage.setItem(THEME_KEY, themeChoice);
       } catch { /* storage blocked: the choice lasts this visit */ }
-      applyTheme(themeChoice);
+      applyTheme();
     }));
 
   // Seed Lab needs a password: ask for it here, before leaving the dashboard.
@@ -1905,8 +1916,16 @@
     $("login-password").value = "";
     loginDialog.showModal();
   }
-  $("seed-lab-link").addEventListener("click", (e) => {
-    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; // new tab: /seed-lab sends it back here
+  // Seed Lab has no button: Left Ctrl + click on the brand icon opens it.
+  // A click only says "Ctrl is down", not which one, so the keys are watched. Right Ctrl
+  // alone keeps the browser's own Ctrl+click (the dashboard in a new tab).
+  const ctrlDown = new Set();
+  addEventListener("keydown", (e) => { if (e.code === "ControlLeft" || e.code === "ControlRight") ctrlDown.add(e.code); });
+  addEventListener("keyup", (e) => ctrlDown.delete(e.code));
+  addEventListener("blur", () => ctrlDown.clear());  // released in another window: never seen here
+  $("brand-icon").addEventListener("click", (e) => {
+    if (e.button !== 0 || !e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    if (ctrlDown.has("ControlRight") && !ctrlDown.has("ControlLeft")) return;
     e.preventDefault();
     openSeedLab();
   });

@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import ipaddress
 import hmac
 import json
 import os
@@ -56,6 +57,8 @@ PRICE_HISTORY_WARM_INTERVAL = 1200  # 20 min: rebuild the shared history before 
 BURN_SNAPSHOT_MIN_STEP = 300  # metagraph snapshots at most every 300 blocks (24/day) for a short immunity period
 BURN_HISTORY_TTL = 600  # 10 min: the registration fee moves slowly, and each build is a burst of reads
 TAO_PRICE_TTL = 60  # the nav bar's TAO/USD price: a minute is plenty, and keeps us polite to the APIs
+TMC_LOGOS_TTL = 6 * 3600  # TaoMarketCap's saved subnet logos change rarely
+TMC_LOGOS_PAGE = "https://taomarketcap.com/subnets/1"  # any of its pages carries the whole subnet list
 REG_HISTORY_DAYS = 30
 REG_HISTORY_TTL = 1800  # 30 min for the daily counts; the snapshots behind them are kept far longer
 REG_SNAPSHOT_MAX = 130  # cap per subnet; below ~1,700 blocks of immunity the counts become a floor
@@ -90,16 +93,254 @@ async def lifespan(app: FastAPI):
     async with bt.Subtensor(NETWORK) as client:
         app.state.client = client
         warmer = asyncio.create_task(warm_price_history(client))  # keep the 7-day graphs ready
+        labeler = asyncio.create_task(ip_labels.run(visitors))  # VPN / mobile / ... for each visitor
         try:
             yield
         finally:
             warmer.cancel()
+            labeler.cancel()
             await hunt.stop()  # don't leave a hunt holding the connection open
+            await golden.stop()
+            visitors.save()
             if pool:
                 pool.shutdown(wait=False, cancel_futures=True)
 
 
 app = FastAPI(title="Subnet Viewer", lifespan=lifespan)
+
+
+# Served over HTTPS by Caddy in front (see the deploy notes). With PUBLIC_URL set, a
+# plain-http visit from outside, e.g. to http://<ip>:8000, is sent to the HTTPS address
+# so a password or seed phrase never crosses the network unencrypted. Caddy and the
+# Cloudflare tunnel reach the app over loopback with X-Forwarded-Proto: https, which
+# uvicorn trusts from 127.0.0.1, so they arrive as https; local tools on 127.0.0.1 pass.
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
+
+
+@app.middleware("http")
+async def https_only(request: Request, call_next):
+    client = request.client.host if request.client else ""
+    if PUBLIC_URL and request.url.scheme == "http" and client not in ("127.0.0.1", "::1"):
+        query = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(f"{PUBLIC_URL}{request.url.path}{query}", status_code=308)
+    return await call_next(request)
+
+
+# ---- Visitors ---------------------------------------------------------------------
+VISITORS_FILE = Path(os.environ.get("VISITORS_FILE", Path.home() / ".subnet-viewer" / "visitors.json"))
+VISITORS_MAX = 2000  # addresses kept; the longest-unseen go first
+VISITOR_ONLINE_SECONDS = 180  # an open dashboard calls in at least once a minute
+VISITOR_PAGES = {"/": "dashboard_views", "/seed-lab": "seed_lab_views"}
+
+
+class Visitors:
+    """Who uses the dashboard, by IP address, for Seed Lab's Management tab.
+
+    Per address: first and last seen, page loads, requests, Seed Lab logins (and
+    failed ones), and the last browser it came with. Only the dashboard's own traffic
+    counts — its pages and API calls, not scanners probing for /wp-login.php — and
+    loopback is left out: that is this server itself (Caddy forwards each visitor's
+    own address, which uvicorn trusts from 127.0.0.1). Kept in memory and saved to an
+    owner-only file at most every 30 seconds, so a restart keeps the list.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.by_ip: dict[str, dict] = {}
+        self.dirty = False
+        self.saved_at = 0.0
+        try:
+            self.by_ip = {v["ip"]: v for v in json.loads(path.read_text()).get("visitors", [])}
+        except FileNotFoundError:
+            pass
+        except Exception as e:  # unreadable: start afresh rather than refuse to run
+            print(f"visitors: ignoring {path}: {e}")
+
+    def record(self, request: Request, status: int) -> None:
+        ip = request.client.host if request.client else ""
+        path = request.url.path
+        if not ip or ip in ("127.0.0.1", "::1") or not (path in VISITOR_PAGES or path.startswith("/api/")):
+            return
+        now = time.time()
+        v = self.by_ip.get(ip)
+        if v is None:
+            if len(self.by_ip) >= VISITORS_MAX:
+                del self.by_ip[min(self.by_ip.values(), key=lambda x: x["last_seen"])["ip"]]
+            v = self.by_ip[ip] = {
+                "ip": ip, "first_seen": now, "last_seen": now, "requests": 0, "dashboard_views": 0,
+                "seed_lab_views": 0, "seed_lab_logins": 0, "failed_logins": 0, "user_agent": "",
+            }
+        v["last_seen"] = now
+        v["requests"] += 1
+        # A page load: the page itself was served (not /seed-lab's 303 to the login box).
+        if request.method == "GET" and path in VISITOR_PAGES and status == 200:
+            v[VISITOR_PAGES[path]] += 1
+        if path == "/api/seed-lab/login" and request.method == "POST":
+            if status < 300:
+                v["seed_lab_logins"] += 1
+            elif status == 401:
+                v["failed_logins"] += 1
+        if agent := request.headers.get("user-agent", "")[:300]:
+            v["user_agent"] = agent
+        self.dirty = True
+        if now - self.saved_at > 30:
+            self.save()
+
+    def save(self) -> None:
+        if not self.dirty:
+            return
+        self.dirty, self.saved_at = False, time.time()
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"visitors": list(self.by_ip.values())}, f)
+            os.replace(tmp, self.path)
+        except OSError as e:
+            print(f"visitors: couldn't save {self.path}: {e}")
+
+    def listing(self) -> list[dict]:
+        return sorted(self.by_ip.values(), key=lambda v: v["last_seen"], reverse=True)
+
+
+visitors = Visitors(VISITORS_FILE)
+
+
+# ---- What kind of connection each visitor uses ------------------------------------
+IP_LABELS_FILE = Path(os.environ.get("IP_LABELS_FILE", Path.home() / ".subnet-viewer" / "ip-labels.json"))
+PROXYCHECK_KEY = os.environ.get("PROXYCHECK_KEY", "")  # optional: a free account raises the daily allowance
+IP_LABEL_TTL = 30 * 86400  # look an address up again after a month: VPN and hosting ranges move
+IP_LABEL_BATCH = 20
+
+
+class IpLabels:
+    """Each visitor address's connection type, from proxycheck.io: VPN, Tor, other
+    proxy, Hosting, Wireless (mobile), Residential or Business, with the provider and
+    place. The owner chose this service; visitor addresses go to it and nothing else
+    does. Each address is looked up once and kept for a month in an owner-only file.
+    Without a key the daily allowance is small (about 100), so people who opened a
+    page go first, most recently seen first, and the rest wait for the next day.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.by_ip: dict[str, dict] = {}
+        self.paused_until = 0.0
+        self.note = ""  # why lookups are paused, for the Management tab
+        try:
+            self.by_ip = json.loads(path.read_text())
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            print(f"ip labels: ignoring {path}: {e}")
+
+    def get(self, ip: str) -> dict | None:
+        return self.by_ip.get(ip)
+
+    def _due(self, ip: str, now: float) -> bool:
+        hit = self.by_ip.get(ip)
+        return hit is None or now - hit.get("checked", 0) > IP_LABEL_TTL
+
+    @staticmethod
+    def _lookup(ips: list[str]) -> dict:
+        query = "vpn=1&asn=1" + (f"&key={PROXYCHECK_KEY}" if PROXYCHECK_KEY else "")
+        req = urllib.request.Request(
+            f"https://proxycheck.io/v2/?{query}", data=f"ips={','.join(ips)}".encode(),
+            headers={"User-Agent": "subnet-viewer", "Content-Type": "application/x-www-form-urlencoded"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.load(resp)
+
+    def _store(self, ip: str, d: dict, now: float) -> None:
+        operator = d.get("operator") if isinstance(d.get("operator"), dict) else {}
+        self.by_ip[ip] = {
+            "checked": now,
+            "type": d.get("type"),  # Residential, Wireless, Business, Hosting, VPN, TOR, SOCKS5, ...
+            "proxy": d.get("proxy") == "yes",
+            "operator": operator.get("name"),  # the VPN provider, when proxycheck knows it
+            "provider": d.get("provider"),
+            "organisation": d.get("organisation"),
+            "asn": d.get("asn"),
+            "hostname": d.get("hostname"),
+            "country": d.get("country"),
+            "isocode": d.get("isocode"),
+            "region": d.get("region"),
+            "city": d.get("city"),
+        }
+
+    def _save(self) -> None:
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(self.by_ip, f)
+            os.replace(tmp, self.path)
+        except OSError as e:
+            print(f"ip labels: couldn't save {self.path}: {e}")
+
+    def _pause_until_tomorrow(self, why: str) -> None:
+        # The allowance resets at midnight UTC.
+        self.paused_until = (time.time() // 86400 + 1) * 86400 + 300
+        self.note = why
+
+    async def run(self, visitors: "Visitors") -> None:
+        while True:
+            now = time.time()
+            if now < self.paused_until:
+                await asyncio.sleep(60)
+                continue
+            listing = visitors.listing()
+            # Private or reserved addresses aren't on the internet; nothing to ask about.
+            for v in listing:
+                with contextlib.suppress(ValueError):
+                    if not ipaddress.ip_address(v["ip"]).is_global and v["ip"] not in self.by_ip:
+                        self.by_ip[v["ip"]] = {"checked": now, "type": "Private"}
+            people = [v for v in listing if v["dashboard_views"] or v["seed_lab_views"]]
+            rest = [v for v in listing if not (v["dashboard_views"] or v["seed_lab_views"])]
+            todo = [v["ip"] for v in people + rest if self._due(v["ip"], now)][:IP_LABEL_BATCH]
+            if not todo:
+                self.note = ""
+                await asyncio.sleep(30)
+                continue
+            try:
+                result = await asyncio.to_thread(self._lookup, todo)
+            except Exception as e:
+                code = getattr(e, "code", None)
+                if code == 429:
+                    self._pause_until_tomorrow("Today's free lookups are used up; more tomorrow")
+                else:
+                    self.paused_until, self.note = now + 600, f"proxycheck.io unreachable ({type(e).__name__}); retrying"
+                continue
+            stored = 0
+            for ip in todo:
+                if isinstance(result.get(ip), dict):
+                    self._store(ip, result[ip], now)
+                    stored += 1
+            if stored:
+                self._save()
+            if result.get("status") == "denied" or not stored:
+                self._pause_until_tomorrow(
+                    "Today's free lookups are used up; more tomorrow" if result.get("status") == "denied"
+                    else f"proxycheck.io: {result.get('message') or 'no answer'}"
+                )
+                continue
+            self.note = ""
+            await asyncio.sleep(5)
+
+
+ip_labels = IpLabels(IP_LABELS_FILE)
+
+
+@app.middleware("http")
+async def track_visitors(request: Request, call_next):
+    response = await call_next(request)
+    try:
+        visitors.record(request, response.status_code)
+    except Exception as e:  # bookkeeping must never break a request
+        print(f"visitors: {type(e).__name__}: {e}")
+    return response
 
 
 def text(raw) -> str:
@@ -176,7 +417,10 @@ def emission_split(owner_pending, server_pending, validator_pending, root_div_pe
     }
 
 
-def rank_miners(graph: dict, price: float, miner_share: float) -> list[dict]:
+def rank_miners(
+    graph: dict, price: float, miner_share: float,
+    server_per_block: float | None = None, miner_burned: float | None = None,
+) -> tuple[list[dict], dict]:
     """Every miner's daily emission, highest first, valued in TAO.
 
     A miner earns its share of the pool the chain sets aside for miners: the
@@ -198,7 +442,27 @@ def rank_miners(graph: dict, price: float, miner_share: float) -> list[dict]:
     hotkeys is burned, and those entries are marked ``burned``.
 
     The ``consensus`` field on each entry carries this weight — consensus, or
-    incentive where consensus is absent — which the Incentive column shows.
+    incentive where consensus is absent. ``share`` is the part of the miners'
+    pool the entry is actually paid, which the Incentive column shows.
+
+    The pool is measured, not assumed: ``server_per_block`` is the alpha the chain
+    has set aside for miners per block this epoch (``PendingServerEmission`` over
+    the blocks since the last step). It usually equals the subnet's emission times
+    ``miner_share``, but not always: SN120 'Affine' sets aside only 90% of its
+    nominal emission. Without a measurement (the block right after an epoch) the
+    nominal figure stands in.
+
+    A subnet can also burn miner emission outright: ``miner_burned`` (the chain's
+    ``MinerBurned``, a fraction) is the whole share burned, whichever way. Most
+    subnets burn by weighting the owner's hotkeys, and then it matches their
+    weight (SN1: 42% and 42%). SN120 weights its owner not at all yet burns 10%,
+    so UID 510, the only miner with weight, is paid 90% of the pool, not all of
+    it. Whatever the owner's hotkeys don't account for is taken from the paid
+    miners in proportion, and the larger of the two is the burn, so nothing is
+    burned twice.
+
+    Returns the miners and the pool: ``full_daily_alpha`` (all miner emission a
+    day, as if nothing were burned) and ``burned`` (the fraction burned).
     """
     hotkeys, coldkeys = graph["hotkeys"], graph["coldkeys"]
     emission, consensus, incentive = graph["emission"], graph["consensus"], graph["incentives"]
@@ -211,19 +475,32 @@ def rank_miners(graph: dict, price: float, miner_share: float) -> list[dict]:
     owner_hotkeys = {graph["owner_hotkey"]}
     owner_hotkeys.update(hk for hk, ck in zip(hotkeys, coldkeys) if ck == graph["owner_coldkey"])
 
-    # The miners' pool: a day of alpha emission times the miners' live share of it
-    # (see emission_split). Shared out by weight, this is each miner's entitlement.
-    pool_alpha = graph["alpha_out_emission"] / RAO_PER_UNIT * BLOCKS_PER_DAY * miner_share
+    # The miners' pool: a day of what the chain sets aside for miners, measured where
+    # it can be (see the docstring). Shared out by weight, this is each entitlement.
+    if server_per_block is not None:
+        pool_alpha = server_per_block / RAO_PER_UNIT * BLOCKS_PER_DAY
+    else:
+        pool_alpha = graph["alpha_out_emission"] / RAO_PER_UNIT * BLOCKS_PER_DAY * miner_share
     total_weight = sum(weight)
+    # Burned: the owner's hotkeys' weight, or the chain's MinerBurned when that's more.
+    # The difference comes out of the paid miners, scaled alike (``paid_factor``).
+    owner_share = (
+        sum(w for hk, w in zip(hotkeys, weight) if hk in owner_hotkeys) / total_weight if total_weight else 0.0
+    )
+    burned = max(owner_share, min(1.0, miner_burned)) if miner_burned is not None else owner_share
+    paid_factor = (1 - burned) / (1 - owner_share) if owner_share < 1 else 0.0
 
-    epochs_per_day = BLOCKS_PER_DAY / (graph["tempo"] + 1)
+    epochs_per_day = epochs_a_day(graph["tempo"])
     # A newly registered neuron can't be deregistered until its immunity period ends.
     immunity_ends = [reg + graph["immunity_period"] for reg in graph["block_at_registration"]]
     miners = []
     for uid, (hotkey, coldkey, em, w) in enumerate(zip(hotkeys, coldkeys, emission, weight)):
         if w == 0:  # not a ranked miner: a validator, or a slot earning nothing
             continue
-        daily_alpha = w / total_weight * pool_alpha if total_weight else 0.0
+        is_burned = hotkey in owner_hotkeys
+        # Its part of the pool: by weight, less any burn on top for a paid miner.
+        share = (w / total_weight if total_weight else 0.0) * (1.0 if is_burned else paid_factor)
+        daily_alpha = share * pool_alpha
         recorded_alpha = em * epochs_per_day / RAO_PER_UNIT
         miners.append(
             {
@@ -236,8 +513,9 @@ def rank_miners(graph: dict, price: float, miner_share: float) -> list[dict]:
                 # when a subnet is emitting less than its full share.
                 "recorded_daily_alpha": recorded_alpha,
                 "recorded_daily_tao": recorded_alpha * price,
-                "burned": hotkey in owner_hotkeys,
+                "burned": is_burned,
                 "consensus": w,  # the weight above: consensus, or incentive as fallback
+                "share": share,  # of the miners' pool, as paid (a fraction)
                 "immune_blocks_left": max(0, immunity_ends[uid] - graph["block"]),
                 # Blocks since this hotkey registered. The chain keeps no record of
                 # when a miner first earned, so this is registration age, nothing more.
@@ -245,7 +523,12 @@ def rank_miners(graph: dict, price: float, miner_share: float) -> list[dict]:
             }
         )
     miners.sort(key=lambda m: m["daily_alpha"], reverse=True)
-    return miners
+    return miners, {"full_daily_alpha": pool_alpha if total_weight else 0.0, "burned": burned, "paid_factor": paid_factor}
+
+
+def epochs_a_day(tempo: int) -> float:
+    """Epochs per day: one every ``tempo`` blocks (measured: last_step steps by exactly tempo)."""
+    return BLOCKS_PER_DAY / tempo if tempo else 0.0
 
 
 async def add_balances(head, miners: list[dict]) -> None:
@@ -755,7 +1038,13 @@ async def subnet_summary(client, netuid: int) -> dict:
     split = emission_split(
         pending_owner, pending_server, pending_validator, pending_root_divs, int(owner_cut) / 65535
     )
-    miners = rank_miners(graph, price_tao, split["miner"])
+    blocks_since = int(graph["blocks_since_last_step"])
+    miner_burned = burned_bits / FIXED_ONE if burned_bits is not None else None
+    miners, pool = rank_miners(
+        graph, price_tao, split["miner"],
+        server_per_block=int(pending_server) / blocks_since if blocks_since > 0 else None,
+        miner_burned=miner_burned,
+    )
     paid = [m for m in miners if not m["burned"]]
     await add_balances(head, paid)
     identity = graph.get("identity") if isinstance(graph.get("identity"), dict) else {}
@@ -774,6 +1063,8 @@ async def subnet_summary(client, netuid: int) -> dict:
         "symbol": text(graph["symbol"]),
         # From the owner-set on-chain identity; None when missing or not a usable link.
         "logo_url": web_url(identity.get("logo_url")),
+        # TaoMarketCap's saved copy, for when the owner's link is dead or missing.
+        "logo_fallback_url": (await tmc_logos(wait=6)).get(netuid),
         "links": {
             "website": web_url(identity.get("subnet_url")),
             "github": web_url(identity.get("github_repo")),
@@ -787,7 +1078,7 @@ async def subnet_summary(client, netuid: int) -> dict:
             "last_step": int(graph["last_step"]),
             "blocks_since": int(graph["blocks_since_last_step"]),
         },
-        "epochs_per_day": BLOCKS_PER_DAY / (graph["tempo"] + 1),
+        "epochs_per_day": epochs_a_day(graph["tempo"]),
         # 0 when the subnet gets no emission at all (then there is nothing to burn).
         "alpha_emission_per_block": graph["alpha_out_emission"] / RAO_PER_UNIT,
         # A new subnet can't be deregistered until its network immunity period ends.
@@ -809,12 +1100,17 @@ async def subnet_summary(client, netuid: int) -> dict:
             "alpha": graph["alpha_in"] / RAO_PER_UNIT,
         },
         "miner_burn": {
-            "pct": burned_bits / FIXED_ONE * 100 if burned_bits is not None else None,
+            # The share of miner emission burned, by owner hotkeys or on top (see rank_miners).
+            "pct": pool["burned"] * 100,
+            "chain_pct": miner_burned * 100 if miner_burned is not None else None,  # MinerBurned as stored
+            # What a paid miner gets of its weight's worth: below 1 when the subnet burns
+            # more than its owner hotkeys' weight (SN120: 0.9).
+            "paid_factor": pool["paid_factor"],
             # Unset means the chain's default, which burns.
             "mode": "recycle" if burn_mode == "Recycle" else "burn",
             # All miner emission per day, as if nothing were burned.
-            "full_daily_alpha": sum(m["daily_alpha"] for m in miners),
-            "full_daily_tao": sum(m["daily_tao"] for m in miners),
+            "full_daily_alpha": pool["full_daily_alpha"],
+            "full_daily_tao": pool["full_daily_alpha"] * price_tao,
             "full_recorded_daily_tao": sum(m["recorded_daily_tao"] for m in miners),
             # The same whole for incentive: every miner's consensus, burned ones included.
             "full_consensus": sum(m["consensus"] for m in miners),
@@ -839,6 +1135,7 @@ async def subnet_summary(client, netuid: int) -> dict:
             "daily_alpha": sum(m["daily_alpha"] for m in paid),
             "daily_tao": sum(m["daily_tao"] for m in paid),
             "consensus": sum(m["consensus"] for m in paid),
+            "share": sum(m["share"] for m in paid),  # of the miners' pool, as paid
         },
         # This subnet's live emission split, as fractions: owner / validators / miners.
         "emission_split": split,
@@ -898,6 +1195,72 @@ def _tao_price_okx() -> dict:
     t = _get_json("https://www.okx.com/api/v5/market/ticker?instId=TAO-USDT")["data"][0]
     last, open_24h = float(t["last"]), float(t["open24h"])
     return {"usd": last, "change_24h_pct": (last / open_24h - 1) * 100 if open_24h else None, "source": "OKX"}
+
+
+def _fetch_tmc_logos() -> dict[int, str]:
+    """TaoMarketCap's own copy of every subnet's logo, by netuid.
+
+    Owners' on-chain logo links rot: SN116 'Carbon' points at a file its site no
+    longer has (404), yet TaoMarketCap still shows the logo, because it saves each
+    one to its CDN. Every TaoMarketCap page embeds the full subnet list, image_url
+    included, in its Next.js data, so one page read covers them all. Unofficial:
+    if that ever changes this comes back empty and cards fall back to the symbol.
+    The browser loads the image from TaoMarketCap's CDN; nothing is proxied here.
+    """
+    req = urllib.request.Request(
+        TMC_LOGOS_PAGE, headers={"User-Agent": "Mozilla/5.0 (compatible; subnet-viewer)", "Accept": "text/html"}
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        html = resp.read(4_000_000).decode("utf-8", "replace")
+    m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S)
+    if not m:
+        return {}
+    logos: dict[int, str] = {}
+
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("netuid"), int) and o.get("image_url"):
+                url = web_url(o["image_url"])
+                if url:
+                    logos.setdefault(o["netuid"], url)
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(json.loads(m.group(1)))
+    return logos
+
+
+_tmc_logos: dict[int, str] = {}
+_tmc_logos_next = 0.0  # monotonic time of the next refresh
+_tmc_logos_task: asyncio.Task | None = None
+
+
+async def _refresh_tmc_logos() -> None:
+    global _tmc_logos, _tmc_logos_next
+    _tmc_logos_next = time.monotonic() + TMC_LOGOS_TTL
+    try:
+        logos = await asyncio.to_thread(_fetch_tmc_logos)
+    except Exception:
+        logos = {}
+    if logos:
+        _tmc_logos = logos
+    else:  # unreachable or changed: keep what we had, try again in 10 minutes
+        _tmc_logos_next = time.monotonic() + 600
+
+
+async def tmc_logos(wait: float = 0.0) -> dict[int, str]:
+    """The saved-logo map, refreshed in the background when stale. With nothing
+    loaded yet (just started), waits up to ``wait`` seconds for the first read."""
+    global _tmc_logos_task
+    if time.monotonic() >= _tmc_logos_next and (_tmc_logos_task is None or _tmc_logos_task.done()):
+        _tmc_logos_task = asyncio.create_task(_refresh_tmc_logos())
+    if not _tmc_logos and wait and _tmc_logos_task and not _tmc_logos_task.done():
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(asyncio.shield(_tmc_logos_task), wait)
+    return _tmc_logos
 
 
 async def tao_price() -> dict:
@@ -1352,6 +1715,227 @@ async def seed_lab_hunt_reset():
     return await with_reference(await hunt.reset())
 
 
+# --- Golden coldkeys: wallets whose address ends in a chosen word ----------------
+#
+# Unlike the hunt, this KEEPS the seed phrase of what it finds: the point is a new
+# wallet for the user to own (a "vanity" address), not a look at anyone else's.
+# Workers return only the matches, so no other phrase leaves a worker process.
+# A match's phrase is written to a root-only file outside the repo and handed out
+# only to a logged-in Seed Lab user who asks for that one address, never in status.
+#
+# Addresses are Base58, which has no 0, O, I or lowercase l, so "gold" can only
+# ever appear as "goLd": endings match without regard to case.
+GOLDEN_FILE = Path(os.environ.get("GOLDEN_FILE", Path.home() / ".subnet-viewer" / "golden-coldkeys.json"))
+GOLDEN_BATCH = 300  # wallets per worker per round (~1 s at ~250 wallets/s a core)
+GOLDEN_MAX_LEN = 8  # past ~6 characters a find takes months anyway
+GOLDEN_MAX_WORDS = 10
+GOLDEN_DEFAULT_WORDS = ["gold", "luck", "love"]
+BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _cases(ch: str) -> int:
+    """How many of ch's cases Base58 has: 2 for g (g, G), 1 for l (only L), 0 for 0."""
+    return len({ch.lower(), ch.upper()} & set(BASE58))
+
+
+def golden_word_problem(word: str) -> str | None:
+    if not 1 <= len(word) <= GOLDEN_MAX_LEN:
+        return f"“{word}”: use 1 to {GOLDEN_MAX_LEN} characters"
+    impossible = sorted({c for c in word if _cases(c) == 0})
+    if impossible:
+        return f"“{word}”: an address can't contain {' '.join(impossible)}"
+    return None
+
+
+def golden_odds(word: str) -> float:
+    """Chance a random address ends in word (either case): Base58 digits are uniform."""
+    odds = 1.0
+    for c in word:
+        odds *= _cases(c) / 58
+    return odds
+
+
+def find_golden(count: int, words: list[str]) -> list[tuple[str, str, str]]:
+    """Runs in a worker process. Of ``count`` fresh wallets, the (phrase, address,
+    word) of those whose address ends in one of ``words`` (lowercase), ignoring case."""
+    found = []
+    for _ in range(count):
+        phrase, ss58 = random_wallet()
+        tail = ss58[-GOLDEN_MAX_LEN:].lower()
+        for word in words:
+            if tail.endswith(word):
+                found.append((phrase, ss58, word))
+                break
+    return found
+
+
+class Golden:
+    """The golden-coldkey search: like the hunt, it runs here, not in the tab."""
+
+    def __init__(self):
+        self.task: asyncio.Task | None = None
+        self.started_at: float | None = None
+        self.elapsed = 0.0
+        self.tried = 0
+        self.error: str | None = None
+        saved = self._load()
+        self.words: list[str] = saved.get("words", GOLDEN_DEFAULT_WORDS)
+        self.found: list[dict] = saved.get("found", [])
+
+    @property
+    def running(self) -> bool:
+        return self.task is not None and not self.task.done()
+
+    def seconds(self) -> float:
+        return self.elapsed + (time.monotonic() - self.started_at if self.started_at else 0.0)
+
+    @staticmethod
+    def _load() -> dict:
+        try:
+            return json.loads(GOLDEN_FILE.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self) -> None:
+        # Root-only, written whole and swapped in, so a crash never leaves half a file.
+        GOLDEN_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp = GOLDEN_FILE.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"words": self.words, "found": self.found}, f)
+        os.replace(tmp, GOLDEN_FILE)
+
+    def status(self) -> dict:
+        seconds = self.seconds()
+        rate = self.tried / seconds if seconds > 1 else 0.0
+        odds = sum(golden_odds(w) for w in self.words)
+        return {
+            "running": self.running,
+            "words": [{"word": w, "odds": golden_odds(w)} for w in self.words],
+            "tried": self.tried,
+            "elapsed": seconds,
+            "rate": rate,
+            "expected_seconds": 1 / (odds * rate) if odds and rate else None,  # per find, any word
+            "found": [{k: f[k] for k in ("address", "word", "found_at")} for f in self.found],  # no phrases
+            "error": self.error,
+            "hunt_running": hunt.running,  # the two share the worker processes
+        }
+
+    def set_words(self, words: list[str]) -> dict:
+        clean = list(dict.fromkeys(w.strip().lower() for w in words if w.strip()))
+        if len(clean) > GOLDEN_MAX_WORDS:
+            raise HTTPException(400, f"Up to {GOLDEN_MAX_WORDS} endings")
+        for word in clean:
+            if problem := golden_word_problem(word):
+                raise HTTPException(400, problem)
+        self.words = clean  # a running search picks these up from its next round
+        self._save()
+        return self.status()
+
+    def start(self) -> dict:
+        if not self.words:
+            raise HTTPException(400, "Add an ending to look for first")
+        if not self.running:
+            self.error = None
+            self.started_at = time.monotonic()
+            self.task = asyncio.create_task(self._run())
+        return self.status()
+
+    async def stop(self) -> dict:
+        task, self.task = self.task, None
+        if task and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+                await asyncio.wait_for(asyncio.shield(task), 5)
+        return self.status()
+
+    def _entry(self, address: str) -> dict:
+        for f in self.found:
+            if f["address"] == address:
+                return f
+        raise HTTPException(404, "No such golden coldkey")
+
+    def reveal(self, address: str) -> str:
+        return self._entry(address)["mnemonic"]
+
+    def delete(self, address: str) -> dict:
+        self.found.remove(self._entry(address))
+        self._save()
+        return self.status()
+
+    async def _run(self) -> None:
+        pool = getattr(app.state, "generators", None)
+        loop = asyncio.get_running_loop()
+        try:
+            while True:
+                words = list(self.words)  # read each round, so edits apply while running
+                if not words:
+                    await asyncio.sleep(1)
+                    continue
+                if pool is None:
+                    batches = [await asyncio.to_thread(find_golden, GOLDEN_BATCH, words)]
+                else:
+                    batches = await asyncio.gather(
+                        *(loop.run_in_executor(pool, find_golden, GOLDEN_BATCH, words) for _ in range(GENERATOR_WORKERS)))
+                self.tried += GOLDEN_BATCH * len(batches)
+                known = {f["address"] for f in self.found}
+                new = [{"address": ss58, "word": word, "mnemonic": phrase, "found_at": time.time()}
+                       for batch in batches for phrase, ss58, word in batch if ss58 not in known]
+                if new:
+                    self.found.extend(new)
+                    self._save()
+        except asyncio.CancelledError:
+            raise
+        except Exception as failure:
+            self.error = f"The search stopped: {type(failure).__name__}: {failure}"
+        finally:
+            if self.started_at is not None:
+                self.elapsed += time.monotonic() - self.started_at
+                self.started_at = None
+
+
+golden = Golden()
+
+
+class GoldenWords(BaseModel):
+    words: list[str] = Field(max_length=GOLDEN_MAX_WORDS)
+
+
+class GoldenAddress(BaseModel):
+    address: str = Field(max_length=64)
+
+
+@app.get("/api/seed-lab/golden", dependencies=[Depends(require_seed_lab_login)])
+async def seed_lab_golden():
+    return golden.status()
+
+
+@app.put("/api/seed-lab/golden/words", dependencies=[Depends(require_seed_lab_login)])
+async def seed_lab_golden_words(req: GoldenWords):
+    return golden.set_words(req.words)
+
+
+@app.post("/api/seed-lab/golden/start", dependencies=[Depends(require_seed_lab_login)])
+async def seed_lab_golden_start():
+    return golden.start()
+
+
+@app.post("/api/seed-lab/golden/stop", dependencies=[Depends(require_seed_lab_login)])
+async def seed_lab_golden_stop():
+    return await golden.stop()
+
+
+@app.post("/api/seed-lab/golden/reveal", dependencies=[Depends(require_seed_lab_login)])
+async def seed_lab_golden_reveal(req: GoldenAddress, response: Response):
+    response.headers["Cache-Control"] = "no-store"  # a seed phrase is never kept by a cache
+    return {"address": req.address, "mnemonic": golden.reveal(req.address)}
+
+
+@app.post("/api/seed-lab/golden/delete", dependencies=[Depends(require_seed_lab_login)])
+async def seed_lab_golden_delete(req: GoldenAddress):
+    return golden.delete(req.address)
+
+
 @app.get("/api/seed-lab/session")
 async def seed_lab_session(request: Request):
     return {"enabled": bool(SEED_LAB_PASSWORD), "logged_in": seed_lab_logged_in(request)}
@@ -1372,6 +1956,23 @@ async def seed_lab_login(req: LoginRequest, request: Request, response: Response
         samesite="lax",
         secure=request.url.scheme == "https",
     )
+
+
+@app.get("/api/seed-lab/visitors", dependencies=[Depends(require_seed_lab_login)])
+async def seed_lab_visitors(request: Request, response: Response):
+    """The addresses using the dashboard, most recently seen first (see Visitors)."""
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "you": request.client.host if request.client else None,
+        # This server's own public address: a browser on its desktop comes in through it.
+        "server": urlsplit(PUBLIC_URL).hostname if PUBLIC_URL else None,
+        "now": time.time(),
+        "online_seconds": VISITOR_ONLINE_SECONDS,
+        "visitors": [{**v, "net": ip_labels.get(v["ip"])} for v in visitors.listing()],
+        # Lookups still to do, and why they're paused if they are.
+        "labels_pending": sum(1 for v in visitors.listing() if ip_labels.get(v["ip"]) is None),
+        "labels_note": ip_labels.note,
+    }
 
 
 @app.post("/api/seed-lab/logout", status_code=204)

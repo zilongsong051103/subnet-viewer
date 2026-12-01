@@ -32,6 +32,7 @@
     --accent: #1976d2;
     --accent-soft: rgba(25, 118, 210, 0.08);
     --immune: #ed6c02;
+    --hosting: #7b1fa2;
     --logo-bg: #ffffff;
     --shadow-1: 0 2px 1px -1px rgba(0, 0, 0, 0.2), 0 1px 1px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.12);
     --shadow-8: 0 5px 5px -3px rgba(0, 0, 0, 0.2), 0 8px 10px 1px rgba(0, 0, 0, 0.14), 0 3px 14px 2px rgba(0, 0, 0, 0.12);
@@ -66,6 +67,7 @@
         --accent: #90caf9;
         --accent-soft: rgba(144, 202, 249, 0.12);
         --immune: #ffa726;
+        --hosting: #ce93d8;
         --logo-bg: #e0e0e0;
         --shadow-1: 0 2px 1px -1px rgba(0, 0, 0, 0.4), 0 1px 1px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.24);
         --shadow-8: 0 5px 5px -3px rgba(0, 0, 0, 0.4), 0 8px 10px 1px rgba(0, 0, 0, 0.28), 0 3px 14px 2px rgba(0, 0, 0, 0.24);
@@ -98,6 +100,7 @@ color-scheme: dark;
     --accent: #90caf9;
     --accent-soft: rgba(144, 202, 249, 0.12);
     --immune: #ffa726;
+    --hosting: #ce93d8;
     --logo-bg: #e0e0e0;
     --shadow-1: 0 2px 1px -1px rgba(0, 0, 0, 0.4), 0 1px 1px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.24);
     --shadow-8: 0 5px 5px -3px rgba(0, 0, 0, 0.4), 0 8px 10px 1px rgba(0, 0, 0, 0.28), 0 3px 14px 2px rgba(0, 0, 0, 0.24);
@@ -122,11 +125,12 @@ color-scheme: dark;
     letter-spacing: 0.01071em;
   }
   main { max-width: 960px; margin: 0 auto; padding: 0 16px 16px; }
+  /* The Management table has ten columns: give it the dashboard's width while it's open. */
+  main:has(#mode-manage:not([hidden])) { max-width: 1720px; }
   a { color: var(--accent); }
   code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
-  /* The same bar on every page: brand, the pages, then whatever that page needs. */
-  /* One app bar across every page: full width, its own paper, dense toolbar. */
+    /* One app bar across every page: full width, its own paper, dense toolbar. */
   .appbar {
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
     padding: 14px 16px 6px; margin: 0 0 16px;
@@ -145,8 +149,7 @@ color-scheme: dark;
   .brandlink:hover .brand::before { animation-duration: 2s; }
   @keyframes brand-spin { to { transform: rotate(1turn); } }
   @media (prefers-reduced-motion: reduce) { .brand::before { animation: none; } }
-  .navlinks { display: flex; gap: 2px; }
-  /* TAO's USD price beside the page links: a quiet chip, its 24h change in green or red. */
+  /* TAO's USD price beside the brand: a quiet chip, its 24h change in green or red. */
   .tao-price {
     display: inline-flex; align-items: baseline; gap: 6px; padding: 3px 10px; border-radius: 16px;
     background: var(--hairline); color: var(--ink); font-size: 0.8125rem; text-decoration: none; white-space: nowrap;
@@ -157,18 +160,6 @@ color-scheme: dark;
   .tao-price b { font-weight: 600; }
   .tao-price .up { color: var(--good); }
   .tao-price .down { color: var(--bad); }
-  /* Material's text button; the page you are on is marked the way tabs are. */
-  .navbtn {
-    display: inline-flex; align-items: center; white-space: nowrap;
-    padding: 6px 10px; border: 0; border-radius: 4px 4px 0 0; background: none;
-    color: var(--ink-2); text-decoration: none;
-    font-size: 0.875rem; font-weight: 500; line-height: 1.75;
-    letter-spacing: 0.02857em; text-transform: uppercase;
-    transition: background 0.2s, color 0.2s;
-  }
-  .navbtn:hover { background: var(--hairline); color: var(--ink); }
-  .navbtn.current { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
-  .navbtn.current:hover { background: var(--accent-soft); color: var(--accent); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 
   h2 { font-size: 1rem; font-weight: 500; margin: 0 0 10px; }
@@ -274,6 +265,140 @@ color-scheme: dark;
   table.feed th { font-weight: 500; color: var(--ink-2); font-size: 12px; letter-spacing: 0.01em; }
   table.feed td:first-child, table.feed th:first-child { text-align: left; }
   table.feed .addr { font-family: ui-monospace, monospace; font-size: 12px; } /* a full address is 48 characters */
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Golden coldkey: the endings as chips, then each find with its phrase behind Reveal. */
+  /* MUI Tabs: the Seed Lab's modes, the chosen one in primary with an underline. */
+  .modes { display: flex; margin: 0 0 12px; border-bottom: 1px solid var(--divider); }
+  .modes button {
+    position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 12px 16px;
+    border: 0; border-radius: 0; background: none; color: var(--ink-2); cursor: pointer;
+    font: 500 0.875rem Roboto, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.02857em; text-transform: uppercase;
+  }
+  .modes button:hover { background: var(--hairline); color: var(--ink); }
+  .modes button[aria-selected="true"] { color: var(--accent); }
+  .modes button[aria-selected="true"]::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent);
+  }
+  .modes button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  /* A search still running in the mode you're not looking at. */
+  .run-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: run-pulse 1.6s ease-in-out infinite; }
+  @keyframes run-pulse { 50% { opacity: 0.3; } }
+  @media (prefers-reduced-motion: reduce) { .run-dot { animation: none; } }
+  .golden-head { display: flex; align-items: center; gap: 16px; }
+  .golden-words { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+  #g-words { display: contents; } /* its chips wrap in the same row as the Add box */
+  .gword {
+    display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 4px 0 12px; border-radius: 16px;
+    border: 1px solid var(--divider); background: var(--hairline); font: 600 13px ui-monospace, monospace; cursor: help;
+  }
+  .gword button {
+    width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none;
+    color: var(--ink-2); font-size: 15px; line-height: 1; cursor: pointer;
+  }
+  .gword button:hover { background: var(--divider); color: var(--ink); }
+  .golden-add { display: inline-flex; gap: 4px; }
+  .golden-add input {
+    width: 150px; height: 32px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 16px;
+    background: none; color: var(--ink); font: 13px ui-monospace, monospace;
+  }
+  .golden-add input:focus { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .golden-add button, .gact {
+    height: 32px; padding: 0 12px; border: 0; border-radius: 16px; background: none; color: var(--accent); cursor: pointer;
+    font: 500 13px Roboto, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.02857em; text-transform: uppercase;
+  }
+  .golden-add button:hover, .gact:hover { background: var(--accent-soft); }
+  .gact { height: 26px; padding: 0 8px; border-radius: 4px; font-size: 12px; }
+  .gact.danger { color: var(--bad); }
+  .golden-msg { margin: 8px 0 0; color: var(--bad); font-size: 13px; }
+  .golden-warn { margin: 10px 0 0; padding: 8px 10px; border-radius: 4px; background: var(--hit-soft); font-size: 13px; }
+  .golden .stats { margin: 12px 0; }
+  table.feed .end { color: var(--hit); font-weight: 700; }
+  /* Found table: a toolbar with the Filter button (MUI DataGrid's), and MUI's
+     TablePagination under it. */
+  .table-bar { display: flex; align-items: center; gap: 8px; min-height: 40px; border-top: 1px solid var(--divider); padding-top: 6px; }
+  .table-bar .count { color: var(--ink-2); font-size: 13px; }
+  .filter-wrap { position: relative; }
+  .tbtn {
+    display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border: 0; border-radius: 4px;
+    background: none; color: var(--accent); cursor: pointer;
+    font: 500 0.8125rem Roboto, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.02857em; text-transform: uppercase;
+  }
+  .tbtn:hover, .tbtn[aria-expanded="true"] { background: var(--accent-soft); }
+  .tbtn svg { width: 18px; height: 18px; fill: currentColor; }
+  .badge {
+    min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--surface);
+    font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; letter-spacing: 0;
+  }
+  .filter-pop {
+    position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; display: grid; gap: 16px;
+    width: min(320px, calc(100vw - 48px)); padding: 20px 16px 12px; border-radius: 4px;
+    background: var(--surface); box-shadow: var(--shadow-8);
+  }
+  .filter-pop .mui-field { display: grid; }
+  .filter-actions { display: flex; justify-content: flex-end; gap: 4px; }
+  /* MUI's outlined select and text field, its label sitting in the top border. */
+  .mui-field { position: relative; }
+  .mui-field select, .mui-field input {
+    appearance: none; -webkit-appearance: none; width: 100%; height: 40px; padding: 0 14px;
+    font: 0.9375rem Roboto, "Helvetica Neue", Helvetica, Arial, sans-serif; color: var(--ink);
+    background: transparent; border: 1px solid var(--rule); border-radius: 4px; transition: border-color 150ms;
+  }
+  .mui-field select { padding-right: 32px; cursor: pointer; }
+  .mui-field input { font-family: ui-monospace, monospace; font-size: 13px; }
+  .mui-field select option { background: var(--surface); color: var(--ink); }
+  .mui-field select:hover, .mui-field input:hover { border-color: var(--ink); }
+  .mui-field select:focus, .mui-field input:focus { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .mui-field label {
+    position: absolute; left: 9px; top: 0; transform: translateY(-50%); padding: 0 5px; pointer-events: none;
+    background: var(--surface); color: var(--ink-2); font-size: 0.75rem; line-height: 1; transition: color 150ms;
+  }
+  .mui-field :focus + label { color: var(--accent); }
+  .mui-field .arrow {
+    position: absolute; right: 7px; top: 50%; width: 24px; height: 24px; transform: translateY(-50%);
+    fill: var(--ink-2); pointer-events: none;
+  }
+  /* Management: one row per address, with a divider between rows. */
+  #visitors-card .stats { margin-bottom: 12px; }
+  .v-when { width: 170px; }
+  table.feed.visitors th, table.feed.visitors td { text-align: left; }
+  table.feed.visitors .n { text-align: right; font-variant-numeric: tabular-nums; }
+  #v-rows > tr > td { border-bottom: 1px solid var(--divider); }
+  #v-rows > tr:last-child > td { border-bottom: 0; }
+  .presence { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--divider); vertical-align: 1px; }
+  .presence.on { background: var(--good); }
+  .you {
+    margin-left: 6px; padding: 1px 6px; border-radius: 10px; background: var(--accent-soft); color: var(--accent);
+    font: 500 11px Roboto, "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.03em; text-transform: uppercase;
+  }
+  table.feed.visitors .failed { color: var(--bad); }
+  /* Connection type: a tinted label per kind, the colour from the theme's tokens. */
+  .kind {
+    --k: var(--ink-2); display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 500;
+    color: var(--k); background: color-mix(in srgb, var(--k) 13%, transparent);
+  }
+  .kind.vpn { --k: var(--immune); }
+  .kind.tor, .kind.proxy { --k: var(--bad); }
+  .kind.hosting { --k: var(--hosting); }
+  .kind.mobile { --k: var(--accent); }
+  .kind.home { --k: var(--good); }
+  .kind.pending { background: none; padding: 1px 0; font-weight: 400; }
+  table.feed.visitors .net { max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+  #v-labels { margin: 8px 0 0; }
+  .pager {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 20px;
+    min-height: 48px; padding-top: 4px; border-top: 1px solid var(--divider); font-size: 0.875rem; color: var(--ink);
+  }
+  .pager-size { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+  .pager-size select {
+    appearance: none; -webkit-appearance: none; padding: 4px 24px 4px 8px; border: 0; border-radius: 4px;
+    font: inherit; color: var(--ink); background: transparent; cursor: pointer;
+  }
+  .pager-size select:hover { background: var(--hairline); }
+  .pager-size select option { background: var(--surface); color: var(--ink); }
+  .pager-size .arrow { position: absolute; right: 0; width: 24px; height: 24px; fill: var(--ink-2); pointer-events: none; }
+  .pager-range { font-variant-numeric: tabular-nums; }
+  .pager-nav { display: inline-flex; }
+  table.feed .seed-row .gact { margin-left: 8px; }
   /* The seed phrase gets its own line under the wallet, so twelve words never
      force the table to scroll sideways. */
   table.feed tr.seed-row > td { border-top: 0; padding-top: 0; padding-bottom: 6px; text-align: left; white-space: normal; }
@@ -301,16 +426,11 @@ color-scheme: dark;
   <h1 class="brand-title">
     <a class="brandlink" href="/"><span class="brand"><img src="/logo.jpg" alt=""></span><span>Subnet Viewer</span></a>
   </h1>
-  <nav class="navlinks">
-    <a class="navbtn" href="/">Dashboard</a>
-    <a class="navbtn current" href="/seed-lab" aria-current="page">Seed Lab</a>
-  </nav>
   <a class="tao-price" id="tao-price" href="https://www.coingecko.com/en/coins/bittensor" target="_blank" rel="noopener noreferrer" hidden>
     <span class="tao-name">TAO</span><b id="tao-usd"></b><span id="tao-change"></span>
   </a>
   <div class="actions">
     <div class="theme" role="group" aria-label="Theme">
-      <button type="button" data-theme-choice="system" title="Follow your device setting">Auto</button>
       <button type="button" data-theme-choice="light">Light</button>
       <button type="button" data-theme-choice="dark">Dark</button>
     </div>
@@ -318,6 +438,17 @@ color-scheme: dark;
   </div>
 </header>
 <main>
+  <!-- Two modes, one shown at a time; both run on the server, so the other may still be going -->
+  <div class="modes" role="tablist" aria-label="Seed Lab mode">
+    <button type="button" role="tab" id="tab-funded" data-mode="funded" aria-controls="mode-funded">
+      Funded wallet<span class="run-dot" id="dot-funded" title="Running" hidden></span>
+    </button>
+    <button type="button" role="tab" id="tab-golden" data-mode="golden" aria-controls="mode-golden">
+      Golden coldkey<span class="run-dot" id="dot-golden" title="Running" hidden></span>
+    </button>
+    <button type="button" role="tab" id="tab-manage" data-mode="manage" aria-controls="mode-manage">Management</button>
+  </div>
+  <div id="mode-funded" role="tabpanel" aria-labelledby="tab-funded">
   <!-- Headline: the count, the figures that aren't already in it, and the buttons -->
   <div class="card scoreboard" id="scoreboard">
     <div class="score">
@@ -363,6 +494,165 @@ color-scheme: dark;
         </tbody>
       </table>
     </div>
+  </div>
+
+  </div>
+
+  <!-- Golden coldkey: a new wallet of your own whose address ends in a word you pick -->
+  <div id="mode-golden" role="tabpanel" aria-labelledby="tab-golden" hidden>
+  <div class="card golden" id="golden">
+    <div class="golden-head">
+      <div class="golden-words">
+        <span id="g-words" class="golden-words"></span>
+        <form class="golden-add" id="g-add">
+          <label for="g-input" class="visually-hidden">Add an ending</label>
+          <input id="g-input" maxlength="8" placeholder="Add an ending" autocomplete="off" spellcheck="false">
+          <button type="submit">Add</button>
+        </form>
+      </div>
+      <button type="button" class="iconbtn primary" id="g-start" title="Start searching" aria-label="Start searching">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="g-icon" d="M8 5v14l11-7z"/></svg>
+      </button>
+    </div>
+    <p class="golden-msg" id="g-msg" role="alert" hidden></p>
+    <div class="stats">
+      <div class="stat"><div class="label">Tried</div><div class="value" id="g-tried">0</div></div>
+      <div class="stat"><div class="label">Wallets / sec</div><div class="value" id="g-rate">0</div></div>
+      <div class="stat"><div class="label">Elapsed</div><div class="value" id="g-elapsed">0s</div></div>
+      <div class="stat"><div class="label">Expected per find</div><div class="value" id="g-expected">—</div></div>
+    </div>
+    <div class="table-bar">
+      <div class="filter-wrap">
+        <button type="button" class="tbtn" id="g-filter-btn" aria-expanded="false" aria-controls="g-filter">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 18h4v-2h-4zM3 6v2h18V6zm3 7h12v-2H6z"/></svg>
+          Filter<span class="badge" id="g-filter-badge" hidden></span>
+        </button>
+        <div class="filter-pop" id="g-filter" role="dialog" aria-label="Filter found coldkeys" hidden>
+          <div class="mui-field">
+            <select id="g-f-word"><option value="">All endings</option></select>
+            <label for="g-f-word">Ending</label>
+            <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+          </div>
+          <div class="mui-field">
+            <input id="g-f-addr" placeholder="Part of an address" autocomplete="off" spellcheck="false">
+            <label for="g-f-addr">Address contains</label>
+          </div>
+          <div class="mui-field">
+            <select id="g-f-when">
+              <option value="">Any time</option>
+              <option value="86400">Last 24 hours</option>
+              <option value="604800">Last 7 days</option>
+              <option value="2592000">Last 30 days</option>
+            </select>
+            <label for="g-f-when">Found</label>
+            <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+          </div>
+          <div class="filter-actions">
+            <button type="button" class="gact" id="g-f-clear">Clear</button>
+            <button type="button" class="gact" id="g-f-done">Done</button>
+          </div>
+        </div>
+      </div>
+      <span class="count" id="g-count"></span>
+    </div>
+    <div class="scroll-x">
+      <table class="feed">
+        <thead><tr><th>Address</th><th>Ending</th><th>Found</th><th></th></tr></thead>
+        <tbody id="g-found"><tr><td class="tag" colspan="4">Nothing found yet.</td></tr></tbody>
+      </table>
+    </div>
+    <div class="pager" id="g-pager" hidden>
+      <div class="pager-size">
+        <label for="g-per-page">Rows per page:</label>
+        <select id="g-per-page">
+          <option>5</option><option>10</option><option>25</option><option>50</option>
+        </select>
+        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+      </div>
+      <span class="pager-range" id="g-range" aria-live="polite"></span>
+      <span class="pager-nav">
+        <button type="button" class="iconbtn" id="g-prev" title="Previous page" aria-label="Previous page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+        </button>
+        <button type="button" class="iconbtn" id="g-next" title="Next page" aria-label="Next page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+        </button>
+      </span>
+    </div>
+    <p class="golden-warn" id="g-insecure" hidden>⚠ This page isn't encrypted (http://), so a seed phrase you
+      reveal crosses the network in the clear. Open the Seed Lab over https before revealing one.</p>
+  </div>
+  </div>
+
+  <!-- Management: the addresses using this dashboard -->
+  <div id="mode-manage" role="tabpanel" aria-labelledby="tab-manage" hidden>
+  <div class="card" id="visitors-card">
+    <div class="stats">
+      <div class="stat"><div class="label">Online now</div><div class="value" id="v-online">—</div></div>
+      <div class="stat"><div class="label">Last 24 hours</div><div class="value" id="v-day">—</div></div>
+      <div class="stat"><div class="label">All IPs</div><div class="value" id="v-total">—</div></div>
+      <div class="stat" title="Addresses that are a VPN, Tor or another proxy"><div class="label">VPN / proxy</div><div class="value" id="v-vpn">—</div></div>
+      <div class="stat" title="Wrong Seed Lab passwords, from every address"><div class="label">Failed logins</div><div class="value" id="v-failed">—</div></div>
+    </div>
+    <div class="table-bar">
+      <div class="mui-field v-when">
+        <select id="v-when">
+          <option value="180">Online now</option>
+          <option value="86400">Last 24 hours</option>
+          <option value="604800">Last 7 days</option>
+          <option value="" selected>All time</option>
+        </select>
+        <label for="v-when">Seen</label>
+        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+      </div>
+      <div class="mui-field v-when">
+        <select id="v-kind">
+          <option value="">All types</option>
+          <option value="vpn">VPN / hosting</option>
+          <option value="tor">Tor</option>
+          <option value="proxy">Proxy</option>
+          <option value="hosting">Hosting</option>
+          <option value="mobile">Mobile</option>
+          <option value="home">Home ISP</option>
+          <option value="business">Business</option>
+          <option value="pending">Not checked yet</option>
+        </select>
+        <label for="v-kind">Type</label>
+        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+      </div>
+      <span class="count" id="v-count"></span>
+    </div>
+    <div class="scroll-x">
+      <table class="feed visitors">
+        <thead><tr>
+          <th>IP address</th><th title="Connection type, from proxycheck.io">Type</th><th>Network</th><th>Last seen</th><th>First seen</th>
+          <th class="n" title="Dashboard page loads">Dashboard</th><th class="n" title="Seed Lab page loads">Seed Lab</th>
+          <th class="n" title="Seed Lab logins, and wrong passwords">Logins</th><th class="n">Requests</th><th>Browser</th>
+        </tr></thead>
+        <tbody id="v-rows"><tr><td class="tag" colspan="10">Loading…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="pager" id="v-pager" hidden>
+      <div class="pager-size">
+        <label for="v-per-page">Rows per page:</label>
+        <select id="v-per-page">
+          <option>10</option><option>25</option><option>50</option><option>100</option>
+        </select>
+        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
+      </div>
+      <span class="pager-range" id="v-range" aria-live="polite"></span>
+      <span class="pager-nav">
+        <button type="button" class="iconbtn" id="v-prev" title="Previous page" aria-label="Previous page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+        </button>
+        <button type="button" class="iconbtn" id="v-next" title="Next page" aria-label="Next page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>
+        </button>
+      </span>
+    </div>
+    <p class="fine" id="v-labels" hidden></p>
+    <p class="golden-msg" id="v-msg" role="alert" hidden></p>
+  </div>
   </div>
 
   <!-- Server load, last of all: every chart names itself, so no headings -->
@@ -611,6 +901,7 @@ color-scheme: dark;
   }
 
   function render() {
+    $("dot-funded").hidden = !run.running;
     const tao = run.hits.reduce((sum, h) => sum + h.free_tao + h.staked_tao, 0);
     const rate = run.elapsed > 0 ? run.tried / run.elapsed : 0;
     $("score").textContent = fmtInt(run.hits.length);
@@ -639,27 +930,486 @@ color-scheme: dark;
 
   // Reading the status is also how the server knows someone is still watching.
   setInterval(sync, POLL_MS);
+
+  // ---- Golden coldkey -----------------------------------------------------------
+  // The search runs on the server; this page edits its endings, starts and stops it,
+  // and shows what it found. A seed phrase is fetched only when Reveal is pressed.
+  const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const insecure = location.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  let gold = { running: false, words: [], found: [], tried: 0, rate: 0, elapsed: 0, expected_seconds: null };
+  const revealed = new Map(); // address -> phrase, while it's shown
+  let wordsDrawn = "", foundDrawn = "";
+
+  // "~45s", "~12m", "~3h", "~4 days"
+  const fmtSpan = (s) => s == null ? "—" : s < 90 ? `~${Math.round(s)}s` : s < 5400 ? `~${Math.round(s / 60)}m`
+    : s < 172800 ? `~${Math.round(s / 3600)}h` : `~${Math.round(s / 86400)} days`;
+
+  async function goldApi(path, method = "GET", body) {
+    const res = await fetch(path, {
+      method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined,
+    });
+    if (res.status === 401) {
+      location.assign("/?login=seed-lab");
+      throw new Error("login");
+    }
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Error ${res.status}`);
+    return res.json();
+  }
+  function goldMsg(text) {
+    $("g-msg").textContent = text || "";
+    $("g-msg").hidden = !text;
+  }
+  async function goldSync(path = "/api/seed-lab/golden", method = "GET", body) {
+    try {
+      gold = await goldApi(path, method, body);
+      goldMsg(gold.error);
+      drawGold();
+      return true;
+    } catch (e) {
+      if (e.message !== "login") goldMsg(e.message);
+      return false;
+    }
+  }
+  function wordProblem(w) {
+    if (w.length < 1 || w.length > 8) return `“${w}”: use 1 to 8 characters`;
+    const bad = [...new Set([...w].filter((c) => !BASE58.includes(c.toLowerCase()) && !BASE58.includes(c.toUpperCase())))];
+    return bad.length ? `“${w}”: an address can't contain ${bad.join(" ")}` : null;
+  }
+  const saveWords = (words) => goldSync("/api/seed-lab/golden/words", "PUT", { words });
+
+  function drawGold() {
+    $("g-icon").setAttribute("d", gold.running ? ICON_STOP : ICON_PLAY);
+    const label = gold.running ? "Stop searching" : "Start searching";
+    $("g-start").title = label;
+    $("g-start").setAttribute("aria-label", label);
+    $("g-tried").textContent = fmtCompact(gold.tried);
+    $("g-rate").textContent = fmtInt(gold.rate);
+    $("g-elapsed").textContent = fmtElapsed(gold.elapsed);
+    $("g-expected").textContent = gold.rate ? fmtSpan(gold.expected_seconds) : "—";
+    $("dot-golden").hidden = !gold.running;
+
+    // Redrawn only when they change, so a click or a text selection isn't swept away.
+    const words = JSON.stringify(gold.words) + Math.round(gold.rate / 50);
+    if (words !== wordsDrawn) {
+      wordsDrawn = words;
+      $("g-words").replaceChildren(...gold.words.map(({ word, odds }) => {
+        const chip = document.createElement("span");
+        chip.className = "gword";
+        chip.title = `1 in ${fmtCompact(1 / odds)} addresses` + (gold.rate ? ` · ${fmtSpan(1 / (odds * gold.rate))} a find at this speed` : "");
+        const x = document.createElement("button");
+        x.type = "button";
+        x.textContent = "✕";
+        x.setAttribute("aria-label", `Remove ${word}`);
+        x.addEventListener("click", () => saveWords(gold.words.map((w) => w.word).filter((w) => w !== word)));
+        chip.append(word, x);
+        return chip;
+      }));
+    }
+    const found = JSON.stringify(gold.found) + [...revealed.keys()].join();
+    if (found !== foundDrawn) {
+      foundDrawn = found;
+      drawFound();
+    }
+  }
+
+  // Filter and paging for the Found table. The filter lasts this visit; rows per
+  // page is remembered in this browser.
+  const PER_PAGE_KEY = "subnet-viewer:golden-per-page";
+  const PER_PAGE_OPTIONS = [5, 10, 25, 50];
+  const filter = { word: "", addr: "", within: 0 }; // within: seconds, 0 = any time
+  let perPage = 10, page = 0;
+  try {
+    const saved = Number(localStorage.getItem(PER_PAGE_KEY));
+    if (PER_PAGE_OPTIONS.includes(saved)) perPage = saved;
+  } catch { /* storage blocked */ }
+  $("g-per-page").value = String(perPage);
+  const activeFilters = () => (filter.word ? 1 : 0) + (filter.addr ? 1 : 0) + (filter.within ? 1 : 0);
+  function matches(f) {
+    if (filter.word && f.word !== filter.word) return false;
+    if (filter.addr && !f.address.toLowerCase().includes(filter.addr.toLowerCase())) return false;
+    if (filter.within && f.found_at < Date.now() / 1000 - filter.within) return false;
+    return true;
+  }
+  // The Ending choices are the endings among the finds, each with how many there are.
+  function drawEndingChoices() {
+    const counts = new Map();
+    for (const f of gold.found) counts.set(f.word, (counts.get(f.word) || 0) + 1);
+    if (filter.word && !counts.has(filter.word)) counts.set(filter.word, 0);
+    const select = $("g-f-word");
+    const all = new Option("All endings", "");
+    select.replaceChildren(all, ...[...counts].sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([word, n]) => new Option(`${word} (${n})`, word)));
+    select.value = filter.word;
+  }
+
+  function drawFound() {
+    const body = $("g-found");
+    const n = activeFilters();
+    $("g-filter-badge").textContent = n;
+    $("g-filter-badge").hidden = !n;
+    $("g-filter-btn").setAttribute("aria-label", n ? `Filter, ${n} active` : "Filter");
+    if (!$("g-filter").hidden) drawEndingChoices();
+    const list = [...gold.found].reverse().filter(matches); // newest first
+    $("g-count").textContent = !gold.found.length ? "" : n ? `${list.length} of ${gold.found.length}` : `${gold.found.length} found`;
+    $("g-pager").hidden = !gold.found.length;
+    const pages = Math.max(1, Math.ceil(list.length / perPage));
+    page = Math.min(page, pages - 1);
+    const first = page * perPage;
+    $("g-range").textContent = list.length ? `${first + 1}–${Math.min(first + perPage, list.length)} of ${list.length}` : "0–0 of 0";
+    $("g-prev").disabled = page === 0;
+    $("g-next").disabled = page >= pages - 1;
+    if (!gold.found.length || !list.length) {
+      const td = document.createElement("td");
+      td.className = "tag";
+      td.colSpan = 4;
+      td.textContent = gold.found.length ? "No coldkeys match the filter. " : "Nothing found yet.";
+      if (gold.found.length) td.append(button("Clear filter", "", clearFilter));
+      const tr = document.createElement("tr");
+      tr.append(td);
+      body.replaceChildren(tr);
+      return;
+    }
+    const rows = [];
+    for (const f of list.slice(first, first + perPage)) {
+      const tr = document.createElement("tr");
+      const addr = document.createElement("td");
+      addr.className = "addr";
+      const end = document.createElement("b");
+      end.className = "end";
+      end.textContent = f.address.slice(-f.word.length);
+      addr.append(f.address.slice(0, -f.word.length), end);
+      const word = document.createElement("td");
+      word.textContent = f.word;
+      const when = document.createElement("td");
+      when.textContent = new Date(f.found_at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+      const acts = document.createElement("td");
+      const shown = revealed.has(f.address);
+      acts.append(button(shown ? "Hide" : "Reveal", "", () => shown ? hide(f.address) : reveal(f.address)),
+                  button("Delete", "danger", () => remove(f)));
+      tr.append(addr, word, when, acts);
+      rows.push(tr);
+      if (shown) {
+        const seed = document.createElement("tr");
+        seed.className = "seed-row";
+        const td = document.createElement("td");
+        td.colSpan = 4;
+        const words = document.createElement("span");
+        words.className = "seed-words";
+        words.textContent = revealed.get(f.address);
+        td.append(words, button("Copy", "", () => copyPhrase(words, revealed.get(f.address))));
+        seed.append(td);
+        rows.push(seed);
+      }
+    }
+    body.replaceChildren(...rows);
+  }
+  function button(text, cls, onClick) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = cls ? `gact ${cls}` : "gact";
+    b.textContent = text;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+  async function reveal(address) {
+    if (insecure && !confirm("This page isn't encrypted (http://), so the seed phrase would cross the network in the clear. Reveal it anyway?")) return;
+    try {
+      const r = await goldApi("/api/seed-lab/golden/reveal", "POST", { address });
+      revealed.set(address, r.mnemonic);
+      drawGold();
+    } catch (e) {
+      if (e.message !== "login") goldMsg(e.message);
+    }
+  }
+  function hide(address) {
+    revealed.delete(address);
+    drawGold();
+  }
+  async function copyPhrase(el, phrase) {
+    try {
+      await navigator.clipboard.writeText(phrase); // needs https (or localhost)
+      goldMsg("");
+    } catch {
+      getSelection().selectAllChildren(el); // select it, so it can be copied by hand
+      goldMsg("Couldn't copy automatically here; the phrase is selected — copy it with Ctrl+C.");
+    }
+  }
+  async function remove(f) {
+    if (!confirm(`Delete ${f.address} from the server?\n\nIts seed phrase will be gone for good. Make sure you've written it down or imported the wallet first.`)) return;
+    revealed.delete(f.address);
+    await goldSync("/api/seed-lab/golden/delete", "POST", { address: f.address });
+  }
+
+  // Filter popover: opens under its button, closes on Done, Escape or a click outside.
+  function setFilterOpen(open) {
+    if (open) drawEndingChoices();
+    $("g-filter").hidden = !open;
+    $("g-filter-btn").setAttribute("aria-expanded", String(open));
+    if (open) $("g-f-word").focus();
+  }
+  function applyFilter() {
+    filter.word = $("g-f-word").value;
+    filter.addr = $("g-f-addr").value.trim();
+    filter.within = Number($("g-f-when").value) || 0;
+    page = 0;
+    drawFound();
+  }
+  function clearFilter() {
+    $("g-f-word").value = "";
+    $("g-f-addr").value = "";
+    $("g-f-when").value = "";
+    applyFilter();
+  }
+  $("g-filter-btn").addEventListener("click", () => setFilterOpen($("g-filter").hidden));
+  $("g-f-done").addEventListener("click", () => { setFilterOpen(false); $("g-filter-btn").focus(); });
+  $("g-f-clear").addEventListener("click", clearFilter);
+  $("g-f-word").addEventListener("change", applyFilter);
+  $("g-f-when").addEventListener("change", applyFilter);
+  $("g-f-addr").addEventListener("input", applyFilter);
+  $("g-filter").addEventListener("keydown", (e) => {
+    if (e.key === "Escape" || (e.key === "Enter" && e.target.tagName === "INPUT")) {
+      setFilterOpen(false);
+      $("g-filter-btn").focus();
+    }
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!$("g-filter").hidden && !e.target.closest(".filter-wrap")) setFilterOpen(false);
+  });
+  $("g-per-page").addEventListener("change", () => {
+    const firstShown = page * perPage; // keep the first row on screen in view
+    perPage = Number($("g-per-page").value);
+    page = Math.floor(firstShown / perPage);
+    try { localStorage.setItem(PER_PAGE_KEY, String(perPage)); } catch { /* storage blocked */ }
+    drawFound();
+  });
+  $("g-prev").addEventListener("click", () => { page--; drawFound(); });
+  $("g-next").addEventListener("click", () => { page++; drawFound(); });
+
+  $("g-insecure").hidden = !insecure;
+  $("g-start").addEventListener("click", () =>
+    goldSync(gold.running ? "/api/seed-lab/golden/stop" : "/api/seed-lab/golden/start", "POST"));
+  $("g-input").addEventListener("input", () => goldMsg(wordProblem($("g-input").value.trim()) && $("g-input").value.trim() ? wordProblem($("g-input").value.trim()) : ""));
+  $("g-add").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const word = $("g-input").value.trim().toLowerCase();
+    if (!word) return;
+    const problem = wordProblem(word);
+    if (problem) return goldMsg(problem);
+    const words = gold.words.map((w) => w.word);
+    if (words.includes(word)) return goldMsg(`“${word}” is already on the list`);
+    if (words.length >= 10) return goldMsg("Up to 10 endings");
+    if (await saveWords([...words, word])) $("g-input").value = "";
+  });
+  goldSync();
+  setInterval(goldSync, 2000);
+
+  // ---- Management: who uses this dashboard -------------------------------------
+  // The server keeps a list of the addresses that load the dashboard or call its API;
+  // this tab shows it, refreshed every 10 seconds while it's open.
+  const VIS_PER_PAGE_KEY = "subnet-viewer:visitors-per-page";
+  let vis = null, visPage = 0, visPerPage = 25, currentMode = null;
+  try {
+    const saved = Number(localStorage.getItem(VIS_PER_PAGE_KEY));
+    if ([10, 25, 50, 100].includes(saved)) visPerPage = saved;
+  } catch { /* storage blocked */ }
+  $("v-per-page").value = String(visPerPage);
+  // "just now", "4m ago", "3h ago", "2d ago"
+  const ago = (s) => s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)}m ago`
+    : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`;
+  const when = (ts) => new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  // "Chrome · Windows" from a user-agent string; the full string is in the tooltip.
+  function browserOf(ua) {
+    if (!ua) return "—";
+    const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox"
+      : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : /curl\//i.test(ua) ? "curl"
+      : /python/i.test(ua) ? "Python" : /bot|crawl|spider/i.test(ua) ? "Bot" : "Other";
+    const os = /Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS"
+      : /Mac OS X/.test(ua) ? "macOS" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "";
+    return os ? `${browser} · ${os}` : browser;
+  }
+  // proxycheck.io's type, in plain words; VPN, Tor and other proxies first, since
+  // those hide where someone really is.
+  function netKind(n) {
+    if (!n) return { key: "pending", label: "Checking…", title: "Not looked up yet" };
+    const type = (n.type || "").toLowerCase();
+    if (type === "private") return { key: "private", label: "Private", title: "Not an internet address" };
+    if (type === "tor") return { key: "tor", label: "Tor", title: "A Tor exit node" };
+    // proxycheck.io calls every datacenter address a VPN: it can't tell a VPN server
+    // from any other machine there, so only a named VPN provider is a plain "VPN".
+    if (type === "vpn") return n.operator
+      ? { key: "vpn", label: "VPN", title: `VPN: ${n.operator}` }
+      : { key: "vpn", label: "VPN / hosting", title: "A datacenter address. VPN services run from these, but so do servers and cloud machines; proxycheck.io can't tell which" };
+    if (n.proxy) return { key: "proxy", label: "Proxy", title: `A proxy: ${n.type || "unknown kind"}` };
+    if (type === "wireless") return { key: "mobile", label: "Mobile", title: "A mobile (cellular) network" };
+    if (type === "residential") return { key: "home", label: "Home ISP", title: "A home internet connection" };
+    if (type === "business") return { key: "business", label: "Business", title: "A company or organisation network" };
+    if (type === "hosting") return { key: "hosting", label: "Hosting", title: "A server in a datacenter or cloud" };
+    return { key: "other", label: n.type || "Unknown", title: "" };
+  }
+  function visMsg(text) {
+    $("v-msg").textContent = text || "";
+    $("v-msg").hidden = !text;
+  }
+  async function loadVisitors() {
+    try {
+      vis = await goldApi("/api/seed-lab/visitors");
+      visMsg("");
+      drawVisitors();
+    } catch (e) {
+      if (e.message !== "login") visMsg(e.message);
+    }
+  }
+  function drawVisitors() {
+    if (!vis) return;
+    const all = vis.visitors;
+    const online = (v) => vis.now - v.last_seen < vis.online_seconds;
+    $("v-online").textContent = fmtInt(all.filter(online).length);
+    $("v-day").textContent = fmtInt(all.filter((v) => vis.now - v.last_seen < 86400).length);
+    $("v-total").textContent = fmtInt(all.length);
+    $("v-failed").textContent = fmtInt(all.reduce((n, v) => n + v.failed_logins, 0));
+    $("v-vpn").textContent = fmtInt(all.filter((v) => ["vpn", "tor", "proxy"].includes(netKind(v.net).key)).length);
+    const labels = vis.labels_note || (vis.labels_pending ? `Looking up ${fmtInt(vis.labels_pending)} more addresses with proxycheck.io…` : "");
+    $("v-labels").textContent = labels;
+    $("v-labels").hidden = !labels;
+    const within = Number($("v-when").value) || 0;
+    const kind = $("v-kind").value;
+    const list = all.filter((v) => (!within || vis.now - v.last_seen < within) && (!kind || netKind(v.net).key === kind));
+    $("v-count").textContent = list.length === all.length ? `${all.length} address${all.length === 1 ? "" : "es"}` : `${list.length} of ${all.length}`;
+    $("v-pager").hidden = !all.length;
+    const pages = Math.max(1, Math.ceil(list.length / visPerPage));
+    visPage = Math.min(visPage, pages - 1);
+    const first = visPage * visPerPage;
+    $("v-range").textContent = list.length ? `${first + 1}–${Math.min(first + visPerPage, list.length)} of ${list.length}` : "0–0 of 0";
+    $("v-prev").disabled = visPage === 0;
+    $("v-next").disabled = visPage >= pages - 1;
+    if (!list.length) {
+      $("v-rows").innerHTML = `<tr><td class="tag" colspan="10">${all.length ? "No addresses match." : "No visitors yet."}</td></tr>`;
+      return;
+    }
+    $("v-rows").replaceChildren(...list.slice(first, first + visPerPage).map((v) => {
+      const tr = document.createElement("tr");
+      const td = (content, cls, title) => {
+        const c = document.createElement("td");
+        if (cls) c.className = cls;
+        if (title) c.title = title;
+        c.append(content);
+        tr.append(c);
+        return c;
+      };
+      const ip = td("", "addr");
+      const dot = document.createElement("span");
+      dot.className = online(v) ? "presence on" : "presence";
+      dot.title = online(v) ? "Online now" : "Not online";
+      ip.append(dot, v.ip);
+      for (const [is, label, title] of [[v.ip === vis.you, "you", "The address you're using now"],
+        [v.ip === vis.server, "server", "This server's own address: a browser on its desktop comes in through it"]]) {
+        if (!is) continue;
+        const chip = document.createElement("span");
+        chip.className = "you";
+        chip.textContent = label;
+        chip.title = title;
+        ip.append(chip);
+      }
+      const k = netKind(v.net);
+      const chip = document.createElement("span");
+      chip.className = `kind ${k.key}`;
+      chip.textContent = k.label;
+      td(chip, "", k.title);
+      const n = v.net || {};
+      const place = [n.isocode, n.city].filter(Boolean).join(" · ");
+      td(n.checked ? [n.operator || n.provider || n.organisation || "—", place].filter(Boolean).join(" · ") : "", "net",
+        n.checked ? [n.asn && `${n.asn} ${n.organisation || n.provider || ""}`.trim(), n.hostname,
+          [n.city, n.region, n.country].filter(Boolean).join(", ")].filter(Boolean).join("\n") : "");
+      td(ago(vis.now - v.last_seen), "", when(v.last_seen));
+      td(when(v.first_seen));
+      td(fmtInt(v.dashboard_views), "n");
+      td(fmtInt(v.seed_lab_views), "n");
+      const logins = td(fmtInt(v.seed_lab_logins), "n",
+        `${v.seed_lab_logins} Seed Lab login${v.seed_lab_logins === 1 ? "" : "s"}, ${v.failed_logins} wrong password${v.failed_logins === 1 ? "" : "s"}`);
+      if (v.failed_logins) {
+        const bad = document.createElement("span");
+        bad.className = "failed";
+        bad.textContent = ` · ${fmtInt(v.failed_logins)} failed`;
+        logins.append(bad);
+      }
+      td(fmtInt(v.requests), "n");
+      td(browserOf(v.user_agent), "", v.user_agent || "No browser reported");
+      return tr;
+    }));
+  }
+  $("v-when").addEventListener("change", () => { visPage = 0; drawVisitors(); });
+  $("v-kind").addEventListener("change", () => { visPage = 0; drawVisitors(); });
+  $("v-per-page").addEventListener("change", () => {
+    const firstShown = visPage * visPerPage;
+    visPerPage = Number($("v-per-page").value);
+    visPage = Math.floor(firstShown / visPerPage);
+    try { localStorage.setItem(VIS_PER_PAGE_KEY, String(visPerPage)); } catch { /* storage blocked */ }
+    drawVisitors();
+  });
+  $("v-prev").addEventListener("click", () => { visPage--; drawVisitors(); });
+  $("v-next").addEventListener("click", () => { visPage++; drawVisitors(); });
+  setInterval(() => {
+    if (currentMode === "manage" && document.visibilityState === "visible") loadVisitors();
+  }, 10_000);
+
+  // ---- Modes ------------------------------------------------------------------
+  const MODE_KEY = "subnet-viewer:seed-lab-mode";
+  const MODES = ["funded", "golden", "manage"];
+  function setMode(mode) {
+    for (const m of MODES) {
+      const tab = $(`tab-${m}`), on = m === mode;
+      tab.setAttribute("aria-selected", on);
+      tab.tabIndex = on ? 0 : -1;
+      $(`mode-${m}`).hidden = !on;
+    }
+    try { localStorage.setItem(MODE_KEY, mode); } catch { /* storage blocked: lasts this visit */ }
+    currentMode = mode;
+    if (mode === "manage") loadVisitors();
+  }
+  for (const m of MODES) {
+    $(`tab-${m}`).addEventListener("click", () => setMode(m));
+    $(`tab-${m}`).addEventListener("keydown", (e) => { // arrow keys move between tabs, as MUI's do
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (!step) return;
+      const next = MODES[(MODES.indexOf(m) + step + MODES.length) % MODES.length];
+      setMode(next);
+      $(`tab-${next}`).focus();
+    });
+  }
+  let savedMode = "funded";
+  try { savedMode = localStorage.getItem(MODE_KEY) || "funded"; } catch { /* storage blocked */ }
+  setMode(MODES.includes(savedMode) ? savedMode : "funded");
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") sync();
   });
   sync();
 
   // ---- theme ---------------------------------------------------------------
+  // Theme: Light or Dark, saved in this browser. Until one is picked the page follows
+  // the device, and the button matching what the device shows is the selected one.
   const THEME_KEY = "subnet-viewer:theme";
-  function applyTheme(choice) {
-    if (choice === "light" || choice === "dark") document.documentElement.dataset.theme = choice;
+  const deviceDark = matchMedia("(prefers-color-scheme: dark)");
+  let themeChoice = null;  // null: not picked yet (an old "system" counts as not picked)
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "light" || saved === "dark") themeChoice = saved;
+  } catch { /* storage blocked */ }
+  function applyTheme() {
+    if (themeChoice) document.documentElement.dataset.theme = themeChoice;
     else delete document.documentElement.dataset.theme;
-    document.querySelectorAll("[data-theme-choice]").forEach((b) =>
-      b.setAttribute("aria-pressed", String(b.dataset.themeChoice === choice)));
+    const shown = themeChoice || (deviceDark.matches ? "dark" : "light");
+    document.querySelectorAll("[data-theme-choice]").forEach((button) =>
+      button.setAttribute("aria-pressed", String(button.dataset.themeChoice === shown)));
   }
-  let themeChoice = "system";
-  try { themeChoice = localStorage.getItem(THEME_KEY) || "system"; } catch {}
-  applyTheme(themeChoice);
-  document.querySelectorAll("[data-theme-choice]").forEach((b) =>
-    b.addEventListener("click", () => {
-      themeChoice = b.dataset.themeChoice;
-      try { localStorage.setItem(THEME_KEY, themeChoice); } catch {}
-      applyTheme(themeChoice);
+  applyTheme();
+  deviceDark.addEventListener("change", applyTheme);
+  document.querySelectorAll("[data-theme-choice]").forEach((button) =>
+    button.addEventListener("click", () => {
+      themeChoice = button.dataset.themeChoice;
+      try {
+        localStorage.setItem(THEME_KEY, themeChoice);
+      } catch { /* storage blocked: the choice lasts this visit */ }
+      applyTheme();
     }));
 </script>
 <script>
