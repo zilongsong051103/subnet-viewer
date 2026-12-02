@@ -508,6 +508,9 @@
   .owner-chip:hover { background: var(--divider); }
   .chip-sep { color: var(--ink-2); font-weight: 400; }
   .badge { margin-left: 4px; cursor: help; }
+  /* The subnet's age, quiet beside its name: "3y 1mo", the date on hover. */
+  .sn-age { margin-left: 8px; color: var(--ink-2); font-size: 13px; font-weight: 400; white-space: nowrap; cursor: help; }
+  .sn-age svg { width: 13px; height: 13px; margin-right: 3px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
   .shield { width: 1em; height: 1em; vertical-align: -0.14em; }
   .card-error { margin: 2px 0 0; font-size: 14px; color: var(--bad); }
   .body { flex: 1; display: flex; flex-direction: column; }
@@ -664,7 +667,7 @@
         <img data-field="logo-img" alt="" referrerpolicy="no-referrer" hidden>
         <span data-field="logo-fallback"></span>
       </span>
-      <h2><a class="title-link" data-field="title" target="_blank" rel="noopener noreferrer"></a><span class="badge" role="img" data-field="subnet-immune" hidden><svg class="shield" aria-hidden="true"><use href="#shield"/></svg></span></h2>
+      <h2><a class="title-link" data-field="title" target="_blank" rel="noopener noreferrer"></a><span class="badge" role="img" data-field="subnet-immune" hidden><svg class="shield" aria-hidden="true"><use href="#shield"/></svg></span><span class="sn-age" data-field="age" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span data-field="age-text"></span></span></h2>
       <a class="owner-chip" data-field="owner" target="_blank" rel="noopener noreferrer" hidden>
         <span data-field="owner-balance"></span><span class="chip-sep">/</span><span data-field="owner-locked"></span><span class="chip-sep">τ</span>
       </a>
@@ -1172,6 +1175,18 @@
     row.hidden = false;
   }
 
+  // "3y 1mo", "5mo", "58d", "6h": days until three months, so a young subnet's age isn't rounded away
+  function subnetAge(days, ms) {
+    if (days >= 365.25) {
+      const years = Math.floor(days / 365.25);
+      const months = Math.floor((days - years * 365.25) / 30.44);
+      return months ? `${years}y ${months}mo` : `${years}y`;
+    }
+    if (days >= 90) return `${Math.floor(days / 30.44)}mo`;
+    if (days >= 1) return `${Math.floor(days)}d`;
+    return `${Math.max(1, Math.floor(ms / 3_600_000))}h`;
+  }
+
   function renderCard(card, d) {
     const f = card.field;
     card.el.classList.remove("pending");
@@ -1182,6 +1197,20 @@
     subnetImmune.hidden = !(d.immune_blocks_left > 0);
     subnetImmune.title = `Immune subnet: can't be deregistered for ${immunityLeft(d.immune_blocks_left)}`;
     subnetImmune.setAttribute("aria-label", subnetImmune.title);
+    // Age since the current registration: exact when the server read the chain's clock
+    // at that block, otherwise estimated at 12 s a block.
+    const reg = d.registered;
+    f("age").hidden = !reg;
+    if (reg) {
+      const exact = reg.ms != null;
+      const ageMs = exact ? Date.now() - reg.ms : reg.age_blocks * 12_000;
+      const days = ageMs / 86_400_000;
+      f("age-text").textContent = subnetAge(days, ageMs);
+      const date = new Date(Date.now() - ageMs).toLocaleDateString([], { dateStyle: "medium" });
+      f("age").title = `Subnet age: registered ${exact ? "" : "about "}${date}, at block ${reg.block.toLocaleString("en-US")} ` +
+        `(${Math.floor(days).toLocaleString("en-US")} days ago)`;
+      f("age").setAttribute("aria-label", f("age").title);
+    }
 
     // Logo: the owner's on-chain link, then TaoMarketCap's saved copy (owners' links
     // rot: SN116's is a 404), then the token symbol when neither loads.
@@ -1611,8 +1640,15 @@
 
   // The registration facts, as chips under the bars (TaoMarketCap's header row, here).
   function renderRegChips(d) {
-    const atMin = d.burn_now_tao <= d.min_tao;
-    const perHour = 1 - 0.5 ** (300 / d.half_life); // 300 blocks an hour
+    // Miner slots: UIDs without a validator permit, taken of available. Full is the usual
+    // state; then a registration replaces the lowest-scoring UID that isn't immune.
+    const s = d.slots;
+    const fmt = (n) => n.toLocaleString("en-US");
+    const open = s.max - s.used;
+    const slotTip = `${fmt(s.used)} of ${fmt(s.max)} UIDs taken: ${fmt(s.validators)} validator${s.validators === 1 ? "" : "s"}, ` +
+      `${fmt(s.used - s.validators)} miners.\n${fmt(s.immune)} registered within the immunity period, so they can't be replaced yet.\n` +
+      (open ? `${fmt(open)} slot${open === 1 ? "" : "s"} free: a registration takes one.`
+        : "Full: a registration replaces the lowest-scoring UID that isn't immune.");
     // Two groups, one row each: what a registration costs, then how fast it moves.
     const chips = [
       ["Current cost", burnTau(d.burn_now_tao, 4)],
@@ -1621,13 +1657,15 @@
       ["Total recycled", d.total_recycled_tao == null ? "—"
         : "τ" + d.total_recycled_tao.toLocaleString("en-US", { maximumFractionDigits: 2 })],
       ["Registrations 24h", d.registrations_24h.toLocaleString("en-US")],
-      ["Burn decay", atMin ? "Minimum reached" : `−${(perHour * 100).toFixed(1)}% / h`, atMin ? "good" : ""],
+      ["Miner slots", `${fmt(s.used - s.validators)} / ${fmt(s.max - s.validators)} · ${open ? `${fmt(open)} open` : "full"}`,
+        open ? "good" : "", slotTip],
       ["Decay half-life", `${d.half_life.toLocaleString("en-US")} blocks`],
       ["Immunity period", `${d.immunity_period.toLocaleString("en-US")} blocks`],
     ];
-    $("reg-chips").replaceChildren(...chips.map(([k, v, cls]) => {
+    $("reg-chips").replaceChildren(...chips.map(([k, v, cls, title]) => {
       const chip = document.createElement("div");
       chip.className = cls ? `reg-chip ${cls}` : "reg-chip";
+      if (title) chip.title = title;
       const key = document.createElement("span"), val = document.createElement("b");
       key.textContent = k; val.textContent = v;
       chip.append(key, val);

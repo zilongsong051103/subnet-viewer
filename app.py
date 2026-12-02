@@ -894,6 +894,45 @@ def _reg_cache_put(netuid: int, kind: str, block: int, value) -> None:
     tmp.replace(path)
 
 
+_registered_pending: set[tuple[int, int]] = set()
+_registered_retry_at = 0.0  # monotonic: when the archive may be asked again after refusing
+_registered_turn = asyncio.Semaphore(1)  # one archive read at a time
+
+
+def subnet_registered_ms(client, netuid: int, reg_block: int) -> int | None:
+    """When the subnet's current registration happened (ms since 1970), from the
+    chain's own clock at that block. Counting 12 s a block drifts: SN1 came out two
+    weeks late, as early blocks ran slower. The read is an archive read, slow (~5 s)
+    and rate-limited, so the card never waits for it: this returns what's on disk,
+    or None (the card then estimates from the block count) while a background read,
+    one at a time and backing off when refused, fetches it for the next refresh."""
+    if reg_block <= 0:
+        return None
+    hit = _reg_cache_get(netuid, "subnet-registered", reg_block)
+    if hit is not None:
+        return hit
+    key = (netuid, reg_block)
+    if key not in _registered_pending and time.monotonic() >= _registered_retry_at:
+        _registered_pending.add(key)
+        asyncio.create_task(_fetch_registered_ms(client, netuid, reg_block))
+    return None
+
+
+async def _fetch_registered_ms(client, netuid: int, reg_block: int) -> None:
+    global _registered_retry_at
+    try:
+        async with _registered_turn:
+            if time.monotonic() < _registered_retry_at:
+                return
+            at = await asyncio.wait_for(client.at(reg_block), 30)
+            ms = int(await asyncio.wait_for(at.query(storage.Timestamp.Now), 30))
+            _reg_cache_put(netuid, "subnet-registered", reg_block, ms)
+    except Exception:  # rate-limited or slow: leave the archive alone for a while
+        _registered_retry_at = time.monotonic() + 300
+    finally:
+        _registered_pending.discard((netuid, reg_block))
+
+
 def _reg_plan(now: int, immunity: int) -> tuple[int, list[int], list[int], bool]:
     """Window start, snapshot blocks (newest first) and timestamp anchors, on fixed grids."""
     span = (REG_HISTORY_DAYS + 1) * BLOCKS_PER_DAY  # a day extra, so the oldest date is whole
@@ -1081,6 +1120,13 @@ async def subnet_summary(client, netuid: int) -> dict:
         "epochs_per_day": epochs_a_day(graph["tempo"]),
         # 0 when the subnet gets no emission at all (then there is nothing to burn).
         "alpha_emission_per_block": graph["alpha_out_emission"] / RAO_PER_UNIT,
+        # The subnet's age: its current registration (a reused netuid starts over).
+        "registered": {
+            "block": int(graph["network_registered_at"]),
+            "age_blocks": max(0, block - int(graph["network_registered_at"])),
+            # Exact, from the chain's clock; None until fetched (the card estimates).
+            "ms": subnet_registered_ms(client, netuid, int(graph["network_registered_at"])),
+        },
         # A new subnet can't be deregistered until its network immunity period ends.
         "immune_blocks_left": max(0, graph["network_registered_at"] + int(network_immunity) - block),
         "alpha_price": {
@@ -1325,11 +1371,29 @@ async def get_registration_history(netuid: int = PathParam(ge=1, le=65535)):
         raise chain_error(e) from e
 
 
+async def miner_slots(client, netuid: int) -> dict:
+    """How full the subnet's UID slots are, live, for the reg-fee dialog: taken and
+    maximum UIDs, how many hold a validator permit (the rest are miners), and how
+    many registered within the immunity period, which a new registration can't
+    replace. Once every slot is taken, a registration replaces the lowest-scoring
+    UID that isn't immune."""
+    block = await client.block()
+    head = await client.at(block)
+    graph = await head.runtime(SubnetInfoRuntimeApi.get_metagraph, [netuid])
+    return {
+        "used": int(graph["num_uids"]),
+        "max": int(graph["max_uids"]),
+        "validators": sum(1 for permit in graph["validator_permit"] if permit),
+        "immune": sum(1 for reg in graph["block_at_registration"] if reg + graph["immunity_period"] > block),
+    }
+
+
 @app.get("/api/subnets/{netuid}/burn-1d")
 async def get_burn_history(netuid: int = PathParam(ge=1, le=65535)):
-    """The last day's registration fee (burn), in TAO, for the on-click graph."""
+    """The last day's registration fee (burn), in TAO, for the on-click graph, and how full the slots are."""
     try:
-        return {"netuid": netuid, **await burn_history(app.state.client, netuid)}
+        history, slots = await asyncio.gather(burn_history(app.state.client, netuid), miner_slots(app.state.client, netuid))
+        return {"netuid": netuid, **history, "slots": slots}
     except HTTPException:
         raise
     except Exception as e:
