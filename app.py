@@ -1927,6 +1927,14 @@ class Golden:
         self._save()
         return self.status()
 
+    def clear(self, addresses: list[str]) -> dict:
+        """Delete these finds, seed phrases and all, in one go. The page names each one,
+        so a find that arrives while the owner is confirming isn't swept away too."""
+        gone = set(addresses)
+        self.found = [f for f in self.found if f["address"] not in gone]
+        self._save()
+        return self.status()
+
     async def _run(self) -> None:
         pool = getattr(app.state, "generators", None)
         loop = asyncio.get_running_loop()
@@ -1969,6 +1977,10 @@ class GoldenAddress(BaseModel):
     address: str = Field(max_length=64)
 
 
+class GoldenAddresses(BaseModel):
+    addresses: list[str] = Field(max_length=100_000)
+
+
 @app.get("/api/seed-lab/golden", dependencies=[Depends(require_seed_lab_login)])
 async def seed_lab_golden():
     return golden.status()
@@ -1998,6 +2010,11 @@ async def seed_lab_golden_reveal(req: GoldenAddress, response: Response):
 @app.post("/api/seed-lab/golden/delete", dependencies=[Depends(require_seed_lab_login)])
 async def seed_lab_golden_delete(req: GoldenAddress):
     return golden.delete(req.address)
+
+
+@app.post("/api/seed-lab/golden/clear", dependencies=[Depends(require_seed_lab_login)])
+async def seed_lab_golden_clear(req: GoldenAddresses):
+    return golden.clear(req.addresses)
 
 
 @app.get("/api/seed-lab/session")

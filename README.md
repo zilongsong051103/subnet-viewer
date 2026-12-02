@@ -72,7 +72,7 @@ If the app is reachable beyond your own machine, put it behind HTTPS (for exampl
 - `POST /api/seed-lab/login` with `{"password": "…"}`: logs in (sets a session cookie); `POST /api/seed-lab/logout` logs out
 - `GET /api/seed-lab/hunt` (login required): how the hunt is going — whether it is running, wallets checked, time spent, recent wallets and any funded ones
 - `POST /api/seed-lab/hunt/start`, `/stop`, `/reset` (login required): control that hunt
-- `GET /api/seed-lab/golden` (login required): the golden-coldkey search — endings, speed and finds, never seed phrases; `PUT /api/seed-lab/golden/words` sets the endings, `POST …/start`, `…/stop` control it, `POST …/reveal` returns one find's seed phrase and `POST …/delete` removes one
+- `GET /api/seed-lab/golden` (login required): the golden-coldkey search — endings, speed and finds, never seed phrases; `PUT /api/seed-lab/golden/words` sets the endings, `POST …/start`, `…/stop` control it, `POST …/reveal` returns one find's seed phrase, `POST …/delete` removes one and `POST …/clear` removes a list of them (the Found table's Clear button)
 - `GET /api/seed-lab/visitors` (login required): the Management tab's visitor list with each address's connection label
 
 ## How the numbers are calculated

@@ -325,6 +325,9 @@ color-scheme: dark;
   }
   .tbtn:hover, .tbtn[aria-expanded="true"] { background: var(--accent-soft); }
   .tbtn svg { width: 18px; height: 18px; fill: currentColor; }
+  .tbtn.danger { margin-left: auto; color: var(--bad); }
+  .tbtn.danger:hover { background: color-mix(in srgb, var(--bad) 8%, transparent); }
+  .tbtn:disabled { opacity: 0.4; cursor: default; background: none; }
   .badge {
     min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--surface);
     font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; letter-spacing: 0;
@@ -554,6 +557,10 @@ color-scheme: dark;
         </div>
       </div>
       <span class="count" id="g-count"></span>
+      <button type="button" class="tbtn danger" id="g-clear" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z"/></svg>
+        Clear
+      </button>
     </div>
     <div class="scroll-x">
       <table class="feed">
@@ -1052,6 +1059,9 @@ color-scheme: dark;
     const list = [...gold.found].reverse().filter(matches); // newest first
     $("g-count").textContent = !gold.found.length ? "" : n ? `${list.length} of ${gold.found.length}` : `${gold.found.length} found`;
     $("g-pager").hidden = !gold.found.length;
+    $("g-clear").disabled = !list.length;
+    $("g-clear").title = !list.length ? "Nothing to clear"
+      : n ? `Delete the ${list.length} finds that match the filter` : `Delete all ${list.length} finds`;
     const pages = Math.max(1, Math.ceil(list.length / perPage));
     page = Math.min(page, pages - 1);
     const first = page * perPage;
@@ -1134,6 +1144,16 @@ color-scheme: dark;
       goldMsg("Couldn't copy automatically here; the phrase is selected — copy it with Ctrl+C.");
     }
   }
+  // Clear: delete every find the table is showing (all of them, or the filter's matches).
+  async function clearFound() {
+    const list = gold.found.filter(matches);
+    if (!list.length) return;
+    const which = activeFilters() ? `the ${list.length} finds that match the filter` : `all ${list.length} finds`;
+    if (!confirm(`Delete ${which} from the server?\n\nTheir seed phrases will be gone for good. Make sure you've written down or imported any wallet you want to keep.`)) return;
+    for (const f of list) revealed.delete(f.address);
+    page = 0;
+    await goldSync("/api/seed-lab/golden/clear", "POST", { addresses: list.map((f) => f.address) });
+  }
   async function remove(f) {
     if (!confirm(`Delete ${f.address} from the server?\n\nIts seed phrase will be gone for good. Make sure you've written it down or imported the wallet first.`)) return;
     revealed.delete(f.address);
@@ -1161,6 +1181,7 @@ color-scheme: dark;
     applyFilter();
   }
   $("g-filter-btn").addEventListener("click", () => setFilterOpen($("g-filter").hidden));
+  $("g-clear").addEventListener("click", clearFound);
   $("g-f-done").addEventListener("click", () => { setFilterOpen(false); $("g-filter-btn").focus(); });
   $("g-f-clear").addEventListener("click", clearFilter);
   $("g-f-word").addEventListener("change", applyFilter);
