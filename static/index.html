@@ -220,6 +220,9 @@
   .burn-dot { fill: #c5628a; }
   .burn-min { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 4 3; }
   .burn-min-label { fill: var(--ink-2); font-size: 10px; }
+  /* A subnet registered during the day (or month): the time before it, and where it began. */
+  .burn-before { fill: var(--hairline); }
+  .burn-born { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 2 3; }
   .burn-now rect { fill: var(--surface); stroke: var(--ink-2); }
   .burn-now text { fill: var(--ink); font-size: 10.5px; font-weight: 600; }
   .burn-hit { fill: transparent; cursor: crosshair; }
@@ -1508,6 +1511,10 @@
         return;
       }
       if (!d.exact) $("burn-sub").textContent += " · approximate";
+      if (d.registered_block != null) {  // younger than the graph's day
+        const min = Math.round((d.end_ms - d.start_ms) / 60e3);
+        $("burn-sub").textContent += ` · subnet registered ${min < 60 ? `${min} min` : `${Math.round(min / 60)} h`} ago, at ${clock(d.start_ms)}`;
+      }
       burnData = d;
       renderBurnChart(chart, d);
       renderRegChips(d);
@@ -1532,6 +1539,11 @@
     const H = Math.round(Math.max(220, Math.min(400, W * 0.34, innerHeight - 560)));
     const L = 8, R = 70, T = 12, B = 28, base = H - B, plotW = W - L - R;
     const vals = d.burn.map((r) => r / 1e9), n = vals.length, last = vals[n - 1];
+    // The axis is always the whole day. A subnet registered during it has no fee before
+    // that: its line starts where it was registered (off blocks in), the time before shaded.
+    const w0 = d.window_start_block ?? d.start_block, w0ms = d.window_start_ms ?? d.start_ms;
+    const off = d.start_block - w0, N = d.end_block - w0 + 1;
+    const born = d.registered_block != null;
     // Scale to the day's own range, as TaoMarketCap does: the floor (the fee never drops
     // below MinBurn) sits padB above the bottom and the peak padT below the top, so a
     // subnet idling at a high floor (SN24 at τ0.1) still fills the height with its spikes.
@@ -1539,7 +1551,8 @@
     let hi = Math.max(...vals);
     if (hi - lo <= lo * 1e-6) hi = lo * 1.05 || 1e-9;                // flat all day: some headroom
     const padT = 10, padB = 22, floorY = base - padB, peakY = T + padT;
-    const x = (i) => L + (i / (n - 1)) * plotW;
+    const x = (i) => L + ((off + i) / (N - 1)) * plotW;
+    const xt = (ms) => L + ((ms - w0ms) / (d.end_ms - w0ms)) * plotW;
     const y = (v) => floorY - ((v - lo) / (hi - lo)) * (floorY - peakY);
     const valueAt = (py) => lo + ((floorY - py) / (floorY - peakY)) * (hi - lo);
     const step = niceStep((valueAt(T) - valueAt(base)) / 6);
@@ -1569,18 +1582,22 @@
     }
     // Clock labels on round hours, every 3 h across the day.
     let xLabels = "";
-    const hourMs = 3600e3, spanMs = d.end_ms - d.start_ms;
+    const hourMs = 3600e3, spanMs = d.end_ms - w0ms;
     const stepMs = [1, 1.5, 2, 3, 4, 6].map((h) => h * hourMs).find((ms) => (ms / spanMs) * plotW >= 64) || 6 * hourMs;
-    for (let t = Math.ceil(d.start_ms / stepMs) * stepMs; t < d.end_ms; t += stepMs) {
-      const i = ((t - d.start_ms) / (d.end_ms - d.start_ms)) * (n - 1), xx = x(i);
+    for (let t = Math.ceil(w0ms / stepMs) * stepMs; t < d.end_ms; t += stepMs) {
+      const xx = xt(t);
       if (xx < L + 14 || xx > W - R - 14) continue;
       xLabels += `<text class="burn-axis" x="${xx.toFixed(1)}" y="${H - 8}" text-anchor="middle">${clock(t)}</text>`;
     }
     const yMin = y(d.min_tao);
     const nowY = Math.min(base - 9, Math.max(T + 9, y(last)));
+    // Before the subnet existed: shaded, edged where it was registered.
+    const before = born ? `<rect class="burn-before" x="${L}" y="${T}" width="${(x(0) - L).toFixed(1)}" height="${base - T}"/>
+      <line class="burn-born" x1="${x(0).toFixed(1)}" y1="${T}" x2="${x(0).toFixed(1)}" y2="${base}"/>` : "";
+    const ariaSpan = born ? `since the subnet was registered at ${clock(d.start_ms)}` : "over the last 24 hours";
 
-    container.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Registration fee at every block over the last 24 hours">
-      ${grid}
+    container.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Registration fee at every block ${ariaSpan}">
+      ${before}${grid}
       <line class="burn-grid" x1="${L}" y1="${base}" x2="${W - R}" y2="${base}"/>
       <line class="burn-min" x1="${L}" y1="${yMin.toFixed(1)}" x2="${W - R}" y2="${yMin.toFixed(1)}"/>
       <text class="burn-min-label" x="${L + 4}" y="${(yMin + 13).toFixed(1)}">Min burn ${burnTau(d.min_tao, 4)}</text>
@@ -1606,6 +1623,7 @@
     const cursor = svg.querySelector(".burn-cursor"), cLine = svg.querySelector(".burn-crosshair");
     const cDot = svg.querySelector(".burn-cdot"), tip = svg.querySelector(".burn-tip");
     const tipFee = svg.querySelector(".burn-tip-fee"), tipTime = svg.querySelector(".burn-tip-time");
+    const tipBox = tip.querySelector("rect");
     const regs = new Set(d.registrations || []);
     const hit = svg.querySelector(".burn-hit");
     const move = (clientX, clientY) => {
@@ -1615,7 +1633,7 @@
       // A screen pixel spans ~a dozen blocks, and a registration can jump the fee inside
       // one. Of the blocks under the pointer, take the one plotted nearest it vertically:
       // the top of a spike reads the spike, its foot reads the foot.
-      const at = ((sx - L) / plotW) * (n - 1), span = Math.max(1, (ux / plotW) * (n - 1));
+      const at = ((sx - L) / plotW) * (N - 1) - off, span = Math.max(1, (ux / plotW) * (N - 1));
       let i = Math.max(0, Math.min(n - 1, Math.round(at)));
       for (let k = Math.max(0, Math.floor(at - span)); k <= Math.min(n - 1, Math.ceil(at + span)); k++) {
         if (Math.abs(y(vals[k]) - sy) < Math.abs(y(vals[i]) - sy)) i = k;
@@ -1624,13 +1642,15 @@
       cLine.setAttribute("x1", cx.toFixed(1)); cLine.setAttribute("x2", cx.toFixed(1));
       cDot.setAttribute("cx", cx.toFixed(1)); cDot.setAttribute("cy", cy.toFixed(1));
       cursor.style.display = "";
-      tipFee.textContent = burnTau(vals[i], 6) + (regs.has(block) ? "  ▲ registration" : "");
+      tipFee.textContent = burnTau(vals[i], 6) + (born && i === 0 ? "  ● subnet registered" : regs.has(block) ? "  ▲ registration" : "");
       tipTime.textContent = `${clock(timeOf(i))} · block ${block.toLocaleString("en-US")}`;
+      tip.style.display = "";                                          // (shown first: hidden text measures 0)
+      const tw = Math.ceil(Math.max(150, tipFee.getComputedTextLength() + 16, tipTime.getComputedTextLength() + 16));
+      tipBox.setAttribute("width", tw);
       let tx = cx + 10, ty = cy - 42;                                  // above-right, kept in bounds
-      if (tx + 150 > W - R) tx = cx - 160;
+      if (tx + tw > W - R) tx = cx - tw - 10;
       if (ty < T) ty = cy + 8;
       tip.setAttribute("transform", `translate(${tx.toFixed(1)},${ty.toFixed(1)})`);
-      tip.style.display = "";
     };
     hit.addEventListener("mousemove", (e) => move(e.clientX, e.clientY));
     hit.addEventListener("mouseleave", () => { cursor.style.display = "none"; tip.style.display = "none"; });
@@ -1693,8 +1713,13 @@
         labels += `<text class="burn-axis" x="${(L + i * slot + slot / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle">${dayLabel(dd.date, { month: "short", day: "numeric" })}</text>`;
       }
     });
+    // A subnet registered this month: the days before it shaded, as on the fee graph.
+    const bornAt = r.registered_date ? days.findIndex((dd) => dd.date >= r.registered_date) : -1;
+    const bx = (L + bornAt * slot).toFixed(1);
+    const before = bornAt > 0 ? `<rect class="burn-before" x="${L}" y="${T}" width="${(bornAt * slot).toFixed(1)}" height="${base - T}"/>
+      <line class="burn-born" x1="${bx}" y1="${T}" x2="${bx}" y2="${base}"/>` : "";
     container.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Registrations per day over the last 30 days">
-      ${grid}<line class="burn-grid" x1="${L}" y1="${base}" x2="${W - R}" y2="${base}"/>${bars}${labels}
+      ${before}${grid}<line class="burn-grid" x1="${L}" y1="${base}" x2="${W - R}" y2="${base}"/>${bars}${labels}
       <g class="burn-tip" style="display:none"><rect rx="4" width="150" height="34"/>
         <text class="burn-tip-fee" x="8" y="15"></text><text class="burn-tip-time" x="8" y="28"></text></g>
       <rect class="burn-hit" x="${L}" y="${T}" width="${plotW}" height="${base - T}"/>
@@ -1720,13 +1745,17 @@
       const dd = days[i], cx = L + i * slot + slot / 2;
       const bar = svg.querySelector(`.reg-bar[data-i="${i}"]`);
       if (bar) { bar.classList.add("on"); on = i; }
-      tipFee.textContent = dd.count == null ? "Loading…"
+      tipFee.textContent = r.registered_date && dd.date < r.registered_date ? "Subnet not registered yet"
+        : dd.count == null ? "Loading…"
         : `${dd.count.toLocaleString("en-US")} registration${dd.count === 1 ? "" : "s"}`;
-      tipTime.textContent = dayLabel(dd.date, { weekday: "short", month: "short", day: "numeric" }) + (i === n - 1 ? " · so far" : "");
+      tipTime.textContent = dayLabel(dd.date, { weekday: "short", month: "short", day: "numeric" })
+        + (dd.date === r.registered_date ? " · subnet registered" : "") + (i === n - 1 ? " · so far" : "");
+      tip.style.display = "";                                          // (shown first: hidden text measures 0)
+      const tw = Math.ceil(Math.max(150, tipFee.getComputedTextLength() + 16, tipTime.getComputedTextLength() + 16));
+      tip.querySelector("rect").setAttribute("width", tw);
       let tx = cx + 10;
-      if (tx + 150 > W - R) tx = cx - 160;
+      if (tx + tw > W - R) tx = cx - tw - 10;
       tip.setAttribute("transform", `translate(${tx.toFixed(1)},${T + 2})`);
-      tip.style.display = "";
     };
     hit.addEventListener("mousemove", (e) => move(e.clientX));
     hit.addEventListener("mouseleave", () => {

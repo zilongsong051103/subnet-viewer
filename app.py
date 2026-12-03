@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import ipaddress
 import hmac
@@ -24,7 +25,6 @@ import re
 import secrets
 import time
 from collections import Counter
-from decimal import Decimal
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -619,6 +619,54 @@ async def _query_at(client, block: int, item, netuid: int):
     return await (await client.at(block)).query(item, [netuid])
 
 
+# The registration fee's integer math, step for step as subtensor does it
+# (subnets/registration.rs, utils/misc.rs): each block the fee is multiplied by a Q32
+# decay factor and rounded down, each burned registration multiplies it by
+# BurnIncreaseMult (U64F64 bits, at least 1.0) and rounds down, and either way it is
+# then held to MinBurn and then to MaxBurn.
+@functools.lru_cache(maxsize=None)
+def burn_decay_q32(half_life: int) -> int:
+    """The per-block decay factor in Q32 (1.0 == 1 << 32), found as the chain finds it:
+    the largest factor whose half_life-th power, by repeated truncating Q32 multiplies,
+    is still at most 1/2. The truncation lands it a hair above 2**(-1/half_life), one
+    unit above the rounded value at some half-lives: at 240 blocks that drifted
+    SN120's rebuilt day 165 rao off by evening."""
+    if half_life <= 0:
+        return 1 << 32  # no decay
+
+    def mul(v, f):
+        return min((v * f) >> 32, (1 << 64) - 1)
+
+    def power(base, exp):
+        result, factor = 1 << 32, base
+        while exp:
+            if exp & 1:
+                result = mul(result, factor)
+            exp >>= 1
+            if exp:
+                factor = mul(factor, factor)
+        return result
+
+    lo, hi = 0, 1 << 32
+    while lo + 1 < hi:
+        mid = lo + ((hi - lo) >> 1)
+        if power(mid, half_life) > 1 << 31:
+            hi = mid
+        else:
+            lo = mid
+    return lo
+
+
+def burn_decayed(x: int, half_life: int, lo: int, hi: int) -> int:
+    """The fee after one block's decay."""
+    return min(hi, max(lo, (x * burn_decay_q32(half_life)) >> 32))
+
+
+def burn_bumped(x: int, mult_bits: int, lo: int, hi: int) -> int:
+    """The fee after one burned registration."""
+    return min(hi, max(lo, (x * max(mult_bits, 1 << 64)) >> 64))
+
+
 async def build_burn_history(client, netuid: int) -> dict:
     """The registration fee (burn) over the last day, at every block — rebuilt, not sampled.
 
@@ -639,10 +687,19 @@ async def build_burn_history(client, netuid: int) -> dict:
     piecewise. If the rebuilt end still misses the live burn (say an admin set the burn
     outright), the first block where the rebuild and the chain disagree is found the
     same way and the rebuild re-anchored there. "exact" says whether it then matches.
+
+    A subnet registered during the day starts at its registration block instead.
+    Before that its netuid didn't exist (or held an earlier, deregistered subnet), and
+    the burn read there is a placeholder: 0.1 TAO that never decays. Registering the
+    subnet then sets the burn outright (SN132: 1 TAO), not by a registration's
+    multiplier. Rebuilding straight through put SN132's whole day 35x too low, and the
+    safety net couldn't catch it: placeholder and rebuild disagree at every block, so
+    each re-anchor moved one block. The window is still the day ("window_start_*"),
+    the series just begins later ("start_*", "registered_block").
     """
     now = await client.block()
-    start = now - BLOCKS_PER_DAY
-    head, then = await asyncio.gather(client.at(now), client.at(start))
+    day_start = now - BLOCKS_PER_DAY
+    head = await client.at(now)
     hl, mult, min_burn, max_burn, burn_now, now_ms, graph, reg_allowed, recycled = await asyncio.gather(
         head.query(storage.SubtensorModule.BurnHalfLife, [netuid]),
         head.query(storage.SubtensorModule.BurnIncreaseMult, [netuid]),
@@ -656,6 +713,9 @@ async def build_burn_history(client, netuid: int) -> dict:
     )
     if not isinstance(graph, dict):
         raise HTTPException(404, f"Subnet {netuid} does not exist")
+    registered = int(graph["network_registered_at"])
+    start = max(day_start, registered)  # the series' first block
+    then = await client.at(start)
 
     gate = asyncio.Semaphore(PRICE_HISTORY_CONCURRENCY)
 
@@ -688,9 +748,13 @@ async def build_burn_history(client, netuid: int) -> dict:
     async def param_at(name, block):
         return as_int(await archived(lambda: _query_at(client, block, param_items[name], netuid)))
 
-    burn_start, start_ms, *rest = await asyncio.gather(
+    async def time_at(block):
+        return await (await client.at(block)).query(storage.Timestamp.Now)
+
+    burn_start, start_ms, day_start_ms, *rest = await asyncio.gather(
         archived(lambda: then.query(storage.SubtensorModule.Burn, [netuid])),
         archived(lambda: then.query(storage.Timestamp.Now)),
+        archived(lambda: time_at(day_start)) if start > day_start else nothing(),
         *(archived(lambda item=item: then.query(item, [netuid])) for item in param_items.values()),
         *(archived(lambda b=b: metagraph_at(b)) for b in snapshot_blocks),
     )
@@ -733,24 +797,13 @@ async def build_burn_history(client, netuid: int) -> dict:
             value = v
         return value
 
-    # Integer math as the chain does it: the decay factor as I32F32 rounded to nearest,
-    # the multiplier as its stored U64F64 bits, each step rounded down and clamped to
-    # [MinBurn, MaxBurn]. (Truncating the factor instead drifts a rao or two at some
-    # half-lives, e.g. SN24's 120 blocks.)
-    decay_bits = {}
-
-    def decay(h):
-        if h not in decay_bits:
-            decay_bits[h] = int((Decimal(2) ** (Decimal(-1) / h) * (1 << 32)).to_integral_value()) if h > 0 else 1 << 32
-        return decay_bits[h]
-
-    def rebuild(from_block, x):  # the burn from from_block (where it is x) to now
+    def rebuild(from_block, x):  # the burn from from_block (where it is x) to now, as the chain steps it
         out = [x]
         for block in range(from_block + 1, now + 1):
             p = block - 1  # this block's decay runs on the previous block's parameters
-            x = max(at("lo", p), min(at("hi", p), (x * decay(at("hl", p))) >> 32))
+            x = burn_decayed(x, at("hl", p), at("lo", p), at("hi", p))
             for _ in range(registrations[block]):
-                x = max(at("lo", block), min(at("hi", block), (x * at("mult", block)) >> 64))
+                x = burn_bumped(x, at("mult", block), at("lo", block), at("hi", block))
             out.append(x)
         return out
 
@@ -780,6 +833,10 @@ async def build_burn_history(client, netuid: int) -> dict:
         "start_ms": int(start_ms),  # chain time of the first and last block, for clock labels
         "end_ms": int(now_ms),
         "burn": series,  # rao, one value per block from start_block to end_block
+        # The day the graph spans; the series starts later if the subnet is younger.
+        "window_start_block": day_start,
+        "window_start_ms": int(day_start_ms if day_start_ms is not None else start_ms),
+        "registered_block": registered if registered > day_start else None,
         "registrations": sorted(registrations),
         "half_life": params_now["hl"],
         "mult": params_now["mult"] / 2**64,
@@ -793,6 +850,7 @@ async def build_burn_history(client, netuid: int) -> dict:
         "immunity_period": immunity,
         "_params": params_now,  # (not sent) what the carry-forward needs
         "_counts": dict(registrations),
+        "_registered": registered,
         "registration_allowed": None if reg_allowed is None else bool(reg_allowed),
         "total_recycled_tao": None if recycled is None else int(recycled) / RAO_PER_UNIT,
     }
@@ -808,8 +866,9 @@ async def burn_history(client, netuid: int) -> dict:
     The burn changes every block, so a cached day would trail the card's live fee by
     up to the cache's age. Rebuilding is deterministic, though: from the cached day's
     last value, the blocks since only need the live parameters and registrations
-    (current state, no archive reads). If a parameter moved, or the carried value
-    misses the live burn, the day is rebuilt from scratch instead.
+    (current state, no archive reads). If a parameter moved, the netuid now holds a
+    different subnet, or the carried value misses the live burn, the day is rebuilt
+    from scratch instead.
     """
     key = ("burn1d", netuid)
     base = await cached(key, BURN_HISTORY_TTL, lambda: build_burn_history(client, netuid))
@@ -818,7 +877,7 @@ async def burn_history(client, netuid: int) -> dict:
     if gap <= 0:
         return _public(base)
     head = await client.at(now)
-    hl, mult, lo, hi, burn_now, now_ms, regs, allowed, recycled = await asyncio.gather(
+    hl, mult, lo, hi, burn_now, now_ms, regs, allowed, recycled, registered = await asyncio.gather(
         head.query(storage.SubtensorModule.BurnHalfLife, [netuid]),
         head.query(storage.SubtensorModule.BurnIncreaseMult, [netuid]),
         head.query(storage.SubtensorModule.MinBurn, [netuid]),
@@ -828,33 +887,41 @@ async def burn_history(client, netuid: int) -> dict:
         head.query_map(storage.SubtensorModule.BlockAtRegistration, [netuid]),
         optional(head.query(storage.SubtensorModule.NetworkRegistrationAllowed, [netuid])),
         optional(head.query(storage.SubtensorModule.RAORecycledForRegistration, [netuid])),
+        head.query(storage.SubtensorModule.NetworkRegisteredAt, [netuid]),
     )
     params = {"hl": int(hl), "mult": int(mult["bits"] if isinstance(mult, dict) else mult),
               "lo": int(lo), "hi": int(hi)}
     new = Counter(int(b) for _, b in regs if base["end_block"] < int(b) <= now)
     x, tail = base["burn"][-1], []
-    if params == base["_params"] and gap < base["immunity_period"]:  # a fresh UID is still in place
-        h = params["hl"]
-        decay = int((Decimal(2) ** (Decimal(-1) / h) * (1 << 32)).to_integral_value()) if h > 0 else 1 << 32
+    same = params == base["_params"] and int(registered) == base["_registered"]
+    if same and gap < base["immunity_period"]:  # a fresh UID is still in place
         for block in range(base["end_block"] + 1, now + 1):
-            x = max(params["lo"], min(params["hi"], (x * decay) >> 32))
+            x = burn_decayed(x, params["hl"], params["lo"], params["hi"])
             for _ in range(new[block]):
-                x = max(params["lo"], min(params["hi"], (x * params["mult"]) >> 64))
+                x = burn_bumped(x, params["mult"], params["lo"], params["hi"])
             tail.append(x)
     if not tail or abs(tail[-1] - int(burn_now)) > 2:  # couldn't carry it: build the day afresh
         _cache.pop(key, None)
         return _public(await cached(key, BURN_HISTORY_TTL, lambda: build_burn_history(client, netuid)))
 
-    start = base["start_block"] + gap
+    # The window moves on by the gap; the series loses only what falls out of it (none
+    # while a young subnet's registration is still inside the day).
+    window_start = base["window_start_block"] + gap
+    start = max(window_start, base["_registered"])
+    drop = start - base["start_block"]
     counts = {b: c for b, c in base["_counts"].items() if b > start} | dict(new)
-    ms_per_block = (base["end_ms"] - base["start_ms"]) / (base["end_block"] - base["start_block"])
+    ms_per_block = ((base["end_ms"] - base["window_start_ms"])
+                    / (base["end_block"] - base["window_start_block"]))
     return _public({
         **base,
         "start_block": start,
         "end_block": now,
-        "start_ms": int(base["start_ms"] + gap * ms_per_block),
+        "start_ms": int(base["start_ms"] + drop * ms_per_block),
         "end_ms": int(now_ms),
-        "burn": base["burn"][gap:] + tail,
+        "burn": base["burn"][drop:] + tail,
+        "window_start_block": window_start,
+        "window_start_ms": int(base["window_start_ms"] + gap * ms_per_block),
+        "registered_block": base["_registered"] if base["_registered"] > window_start else None,
         "registrations": sorted(counts),
         "registrations_24h": sum(counts.values()),
         "param_changes": [c for c in base["param_changes"] if c["block"] > start],
@@ -980,7 +1047,14 @@ async def registration_history(client, netuid: int) -> dict:
     if not isinstance(graph, dict):
         raise HTTPException(404, f"Subnet {netuid} does not exist")
     now_ms, immunity = int(now_ms), int(graph["immunity_period"])
+    registered = int(graph["network_registered_at"])
     start, snaps, anchors, complete = _reg_plan(now, immunity)
+    # A subnet registered within the month (a new netuid, or a reused one) had no
+    # registrations before that block. Older snapshots of its netuid hold nothing, or a
+    # deregistered subnet's: SN57's bars showed the previous SN57's for 18 days. Skip
+    # them, keeping one time anchor before it so its first day's date is interpolated.
+    snaps = [b for b in snaps if b >= registered]
+    anchors = [b for b in anchors if b + REG_TIME_ANCHOR_STEP > registered]
 
     loaded = {b: v for b in snaps if (v := _reg_cache_get(netuid, "regs", b)) is not None}
     times = {b: v for b in anchors if (v := _reg_cache_get(netuid, "time", b)) is not None}
@@ -995,7 +1069,7 @@ async def registration_history(client, netuid: int) -> dict:
         if b not in loaded:
             break
         floor = b - immunity
-    floor = max(floor, start)
+    floor = max(floor, start, registered)  # (the registration's own block is the owner's UID 0)
 
     seen = {(u, b) for u, b in enumerate(int(x) for x in graph["block_at_registration"]) if floor < b <= now}
     for rows in loaded.values():
@@ -1012,13 +1086,18 @@ async def registration_history(client, netuid: int) -> dict:
 
     day = lambda ms: time.strftime("%Y-%m-%d", time.gmtime(ms / 1000))
     counts = Counter(day(time_of(b)) for _, b in seen)
-    first_whole = day(time_of(floor) + 86_400_000) if floor > start else ""  # days before it aren't fully covered
+    born = day(time_of(registered)) if registered > start else None
+    if born and floor == registered:  # covered back to the registration: its first day is whole
+        first_whole = born
+    else:  # days before it aren't fully covered
+        first_whole = day(time_of(floor) + 86_400_000) if floor > start else ""
     today = now_ms // 86_400_000
     days = [day((today - k) * 86_400_000) for k in range(REG_HISTORY_DAYS - 1, -1, -1)]
     return {
-        # oldest first; today is partial; a day not yet covered is null, not 0
+        # oldest first; today is partial; a day not yet covered (or before the subnet) is null, not 0
         "days": [{"date": d, "count": counts.get(d, 0) if d >= first_whole else None} for d in days],
         "total": sum(counts.get(d, 0) for d in days if d >= first_whole),
+        "registered_date": born,  # the subnet's registration day, if within the month
         "complete": complete,  # False: immunity too short to catch every registration, counts are a floor
         "partial": missing > 0,  # still fetching snapshots in the background; ask again shortly
         "progress": [len(loaded) + len(times), len(snaps) + len(anchors)],
